@@ -1,0 +1,9 @@
+# Executable layout of GGSEA4.
+# rel <disc path> <module addr> <bss addr>: a module the game links at run time (OSLink), linked
+#   here ahead of time at the addresses it gets. main.dol holds the SDK and a loader
+#   (LoadGameModule 0x80006814): the game's code is shared/mgso.rel (the same on both discs;
+#   mgso_pal.rel / mgso_kor.rel are named for other regions but not on this disc), copied to
+#   0x7F008000 in the SDK VM library's virtual memory, its bss (0x68110 bytes) allocated on
+#   the heap. Without a rel line the module runs in the interpreter (slow), which is how the
+#   bss address below was found (R2_LOGFN=8002148C: OSLink(module r3, bss r4)).
+rel shared/mgso.rel 7F008000 8054A180

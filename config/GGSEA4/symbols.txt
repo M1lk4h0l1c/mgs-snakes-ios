@@ -1,0 +1,55 @@
+# Names for GGSEA4 (Metal Gear Solid: The Twin Snakes, USA rev 0; main.dol and mgso.rel are the
+# same on both discs), identified by analysis: functions and the data words the runtime uses.
+# There are no symbols for this game. "sigmatch" = found with tools/sigmatch.py from Red Three's
+# identifications in Rebel Strike, which has the same SDK (masked code: call targets,
+# small-data offsets and address halves left out).
+# <address> <name>
+80005240 __start                 # the DOL's entry point
+# SDK OS (2003 SDK, 0x2301: OS and DVD "Jul 23 2003", most others "Apr 17 2003")
+8001E2AC OSSetCurrentContext     # sigmatch exact
+8001E308 OSGetCurrentContext     # lis r3,0x8000; lwz r3,0xD4(r3); blr - right after OSSetCurrentContext
+8001E314 OSSaveContext           # stmw r13,52(r3); mfspr gqr1..; 0x80 bytes before OSLoadContext, as in Rebel Strike
+8001E394 OSLoadContext           # sigmatch exact
+8001E46C OSGetStackPointer       # sigmatch exact
+8001E4A4 OSClearContext          # sigmatch exact
+8001E4C8 OSInitContext           # sigmatch exact
+8001E584 OSDumpContext           # sigmatch exact
+80020680 OSDisableInterrupts     # sigmatch exact
+80020694 OSEnableInterrupts      # sigmatch exact
+800206A8 OSRestoreInterrupts     # sigmatch exact
+8001BFF0 PPCHalt                 # sigmatch exact (sync; nop; li r3,0; nop; b .)
+8001E8F8 OSReport                # sigmatch exact
+8001E978 OSPanic                 # sigmatch exact
+8001CAD0 OSDefaultExceptionHandler  # sigmatch exact
+8002799C DVDReadAsyncPrio        # sigmatch exact
+80021874 RealMode                # sigmatch exact (2003 SDK): rfi into the BAT setup with IR/DR off
+800217F4 Config24MB              # sigmatch exact (two candidates: 800217F4, 80021774)
+8002148C OSLink                  # called by the module loader 800066F8 with (module, bss)
+# The module loader (main.dol): reads shared/mgso.rel (mgso_pal.rel, mgso_kor.rel by region)
+# into a heap buffer, copies it to 0x7F008000 (virtual memory), allocates its bss and links it
+800066F8 LoadModule              # (name r3, address r4 = 0x7F008000, limit r5 = 0x7C2000)
+80006814 LoadGameModule          # picks the module by the disc's region, LoadModule, checks its size
+800055E0 VMSetup                 # (0x1A0000 bytes of MEM1 for pages, at the arena's start + 0x580000; 0xA7C000 bytes of VM)
+# The SDK's VM library (virtual memory at 0x7E000000-0x7FFFFFFF paged from ARAM; mgso.rel lives there)
+800497EC VMSetSdr1               # (msr r3 with IR/DR off, SDR1 r4): rfi to its physical self, mtsdr1, rfi back
+80049834 VMInstallVectors        # patches 0x80000300 (DSI) and 0x80000400 (ISI) with branches to the stubs below
+800499B0 VMDsiVector             # DSI stub, run untranslated: DAR in 0x7E000000-0x7FFFFFFF and DSISR "no translation" -> VMDsiHandler
+80049B58 VMIsiVector             # the same for ISI (never taken: recompiled code fetches nothing)
+80049AF4 VMDsiHandler            # (context r3, DAR r4): pager [r13-31028](DAR) in a temporary context, then OSLoadContext(context)
+# The SDK's AX library (audio): its DSP ucode is run by src/runtime/hw/ax_dsp.cpp
+80032030 AXInit                  # registers the "AX" banner (0x8027DED0 -> 0x801E1B50), AXInitEx(0)
+80033434 AXOutInit               # 3 output buffers of 640 bytes at 0x801F3220, the DSP task (ucode 0x801E36C0), AI DMA
+80033064 AXOutNewFrame           # builds the list (0x8003297C), mails 0xBABE0180 + its address
+8003297C AXBuildCommandList      # (S buffer 0x801F39A0, output buffer): commands 0 7/17 2 3 4 5 19/16 18 14 15
+8003321C AXOutAiCallback         # AI DMA interrupt: a new frame unless the DSP is still busy, the next output buffer
+800332E4 AXOutResumeCallback     # the DSP's "resume" (0xDCD10001): a frame that came while it was busy
+# Game threads in main.dol
+8004BED8 GxFifoThread            # loops: GxFifoWork, OSYieldThread (context 8020C120, from boot)
+8004BEF0 GxFifoWork              # polls the FIFOs (GetFifoPtrs 800410FC), state block 0x8020BD48 (+188 state, +5884, +10268)
+800410FC GXGetFifoPtrs           # (fifo r3, &read r4, &write r5): the CPU FIFO from PI, the GP FIFO from CP 0x30-0x3A
+80023F34 OSYieldThread           # OSDisableInterrupts, the scheduler 80023CDC (yield), OSRestoreInterrupts
+80023CDC SelectThread            # __OSReschedule's worker: saves the current context, loads the next ready thread's
+# Game state (the module's bss, 0x8054A180+; data in the module's virtual memory)
+7F493638 StageSlotTable          # two pointers (module data, ADDR32 relocations): StageSlotA, StageSlotB
+805A18F8 StageSlotA              # a stage record: its area name at +0x30 ("area01a" at the dock)
+805A345C StageSlotB              # the other one (current / next not known yet)

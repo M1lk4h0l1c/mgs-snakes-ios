@@ -1,0 +1,189 @@
+// The session log's start lines the port rules ask for, beyond the header (main.cpp) and what
+// Aurora logs itself (CPU model, OS, the graphics API and adapter): the build's commit and
+// package, how the game was started, the CPU's cores and AVX2, memory, the GPU's driver and video
+// memory (Windows: DXGI, the adapter Aurora asks for: high performance), a Steam Deck, and once
+// the window is up the display it is on.
+#include "sysinfo.h"
+
+#include <SDL3/SDL_video.h>
+#include <aurora/aurora.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <dxgi1_6.h>
+#include <intrin.h>
+#include <tlhelp32.h>
+#else
+#include <cpuid.h>
+#include <sys/sysinfo.h>
+#include <unistd.h>
+#endif
+
+#include "build_info.h"
+#include "mods.h"
+#include "runtime.h"
+
+namespace rt::sysinfo {
+namespace {
+
+bool hasAvx2() {
+#ifdef _WIN32
+    int r[4];
+    __cpuidex(r, 7, 0);
+    return (r[1] >> 5) & 1;
+#else
+    unsigned a, b, c, d;
+    return __get_cpuid_count(7, 0, &a, &b, &c, &d) && ((b >> 5) & 1);
+#endif
+}
+
+// the program that started this one (its executable's name)
+std::string parentName() {
+#ifdef _WIN32
+    const DWORD me = GetCurrentProcessId();
+    DWORD parent = 0;
+    std::string name;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return {};
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof e;
+    for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e))
+        if (e.th32ProcessID == me) parent = e.th32ParentProcessID;
+    e.dwSize = sizeof e;
+    for (BOOL ok = Process32FirstW(snap, &e); ok && parent; ok = Process32NextW(snap, &e))
+        if (e.th32ProcessID == parent) {
+            char b[MAX_PATH * 3];
+            WideCharToMultiByte(CP_UTF8, 0, e.szExeFile, -1, b, sizeof b, nullptr, nullptr);
+            name = b;
+            break;
+        }
+    CloseHandle(snap);
+    return name;
+#else
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/comm", int(getppid()));
+    std::string name;
+    if (FILE* f = fopen(path, "r")) {
+        char b[256] = "";
+        if (fgets(b, sizeof b, f)) name = b;
+        fclose(f);
+        while (!name.empty() && (name.back() == '\n' || name.back() == '\r')) name.pop_back();
+    }
+    return name;
+#endif
+}
+
+bool contains(const std::string& s, const char* w) {
+    std::string a = s;
+    for (char& ch : a) ch = char(tolower(static_cast<unsigned char>(ch)));
+    return a.find(w) != std::string::npos;
+}
+
+std::string startedBy() {
+    const std::string parent = parentName();
+    const bool steam = getenv("SteamGameId") || getenv("SteamAppId") || getenv("SteamClientLaunch") || contains(parent, "steam");
+    std::string how = steam ? "through Steam (Steam Input may sit between the controllers and the game)"
+                      : contains(parent, "recomplauncher") ? "through RecompLauncher"
+                                                           : "directly";
+    if (!parent.empty()) how += " (parent " + parent + ")";
+    return how;
+}
+
+#ifdef _WIN32
+// The adapter Aurora asks Dawn for (high performance): its name, driver and video memory.
+std::string gpuLine() {
+    IDXGIFactory1* f1 = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&f1)))) return "GPU: DXGI not available";
+    IDXGIAdapter1* ad = nullptr;
+    IDXGIFactory6* f6 = nullptr;
+    if (SUCCEEDED(f1->QueryInterface(__uuidof(IDXGIFactory6), reinterpret_cast<void**>(&f6)))) {
+        f6->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1),
+                                       reinterpret_cast<void**>(&ad));
+        f6->Release();
+    }
+    if (!ad) f1->EnumAdapters1(0, &ad);
+    f1->Release();
+    if (!ad) return "GPU: no adapter";
+    DXGI_ADAPTER_DESC1 d{};
+    ad->GetDesc1(&d);
+    LARGE_INTEGER umd{};
+    const bool haveVer = SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd));
+    ad->Release();
+    char name[256];
+    WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name, nullptr, nullptr);
+    char ver[96] = "?";
+    if (haveVer) {
+        const unsigned p1 = HIWORD(umd.HighPart), p2 = LOWORD(umd.HighPart), p3 = HIWORD(umd.LowPart), p4 = LOWORD(umd.LowPart);
+        if (d.VendorId == 0x10DE)  // NVIDIA's own numbering: the last five digits, e.g. 32.0.16.1088 = 610.88
+            snprintf(ver, sizeof ver, "%u.%u.%u.%u (NVIDIA %u.%02u)", p1, p2, p3, p4, ((p3 % 10) * 10000 + p4) / 100,
+                     ((p3 % 10) * 10000 + p4) % 100);
+        else
+            snprintf(ver, sizeof ver, "%u.%u.%u.%u", p1, p2, p3, p4);
+    }
+    char b[512];
+    snprintf(b, sizeof b, "GPU: %s (vendor %04X, device %04X), driver %s, %llu MiB video memory, %llu MiB shared", name,
+             d.VendorId, d.DeviceId, ver, (unsigned long long)(d.DedicatedVideoMemory >> 20),
+             (unsigned long long)(d.SharedSystemMemory >> 20));
+    return b;
+}
+#endif
+
+}  // namespace
+
+void logStart() {
+#ifdef R2_RELEASE_BUILD
+    const char* package = "release";
+#else
+    const char* package = "built from source";
+#endif
+#ifdef _WIN32
+    const std::string pkg = std::string(package) + (mods::portable() ? ", portable (user folder next to the program)" : ", installed");
+#else
+    const std::string pkg = getenv("APPIMAGE") ? std::string(package) + ", AppImage" : std::string(package);
+#endif
+    logf("session", "build %s, %s; started %s", R2_GIT_COMMIT, pkg.c_str(), startedBy().c_str());
+
+    const unsigned cores = std::thread::hardware_concurrency();
+#ifdef _WIN32
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof ms;
+    GlobalMemoryStatusEx(&ms);
+    logf("pc", "%u hardware threads, AVX2 %s; RAM %llu MiB, %llu MiB free", cores, hasAvx2() ? "yes" : "no",
+         (unsigned long long)(ms.ullTotalPhys >> 20), (unsigned long long)(ms.ullAvailPhys >> 20));
+    logf("pc", "%s", gpuLine().c_str());
+#else
+    struct sysinfo si{};
+    sysinfo(&si);
+    logf("pc", "%u hardware threads, AVX2 %s; RAM %llu MiB, %llu MiB free", cores, hasAvx2() ? "yes" : "no",
+         (unsigned long long)(u64(si.totalram) * si.mem_unit >> 20), (unsigned long long)(u64(si.freeram) * si.mem_unit >> 20));
+#endif
+    if (const char* deck = getenv("SteamDeck"); deck && *deck == '1') logf("pc", "a Steam Deck");
+}
+
+void logDisplay() {
+    SDL_Window* w = aurora_get_window();
+    if (!w) return;
+    const SDL_DisplayID id = SDL_GetDisplayForWindow(w);
+    int count = 0;
+    if (SDL_DisplayID* all = SDL_GetDisplays(&count)) SDL_free(all);
+    const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(id);
+    const char* name = SDL_GetDisplayName(id);
+    const bool hdr = SDL_GetBooleanProperty(SDL_GetDisplayProperties(id), SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN, false);
+    int ww = 0, wh = 0, pw = 0, ph = 0;
+    SDL_GetWindowSize(w, &ww, &wh);
+    SDL_GetWindowSizeInPixels(w, &pw, &ph);
+    const bool full = SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN;
+    logf("display", "%s: %dx%d at %.2f Hz, scale %.2f, HDR %s at the display (the port renders SDR); %d display%s", name ? name : "?",
+         m ? m->w : 0, m ? m->h : 0, m ? double(m->refresh_rate) : 0.0, double(SDL_GetWindowDisplayScale(w)), hdr ? "on" : "off",
+         count, count == 1 ? "" : "s");
+    logf("display", "window %dx%d (%dx%d pixels), %s", ww, wh, pw, ph, full ? "fullscreen" : "windowed");
+}
+
+}  // namespace rt::sysinfo

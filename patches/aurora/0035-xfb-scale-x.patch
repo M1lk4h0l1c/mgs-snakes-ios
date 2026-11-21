@@ -1,0 +1,75 @@
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -230,6 +230,13 @@
+  * 2D squeezed to keep its shape.
+  */
+ void AuroraSetLetterboxFill(bool fill);
++
++/**
++ * The VI's horizontal scaler: a composed XFB is presented this much wider than its pixels
++ * (the display width over the frame buffer's, e.g. 640 / 512 = 1.25 for a game that renders
++ * 512 pixels wide and lets the VI stretch them). 1 = no scaling.
++ */
++void AuroraSetXfbScaleX(float scale);
+ 
+ /**
+  * Anisotropic filtering forced on (Dolphin's "Anisotropic Filtering" enhancement): textures that
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -48,6 +48,11 @@
+ void AuroraSetLetterboxFill(bool fill) {
+   aurora::gx::fifo::drain();
+   g_gxState.letterboxFill = fill;
++}
++
++void AuroraSetXfbScaleX(float scale) {
++  aurora::gx::fifo::drain();
++  g_gxState.xfbScaleX = std::isfinite(scale) && scale > 0.f ? scale : 1.f;
+ }
+ 
+ void AuroraSetForcedAnisotropy(uint16_t level) {
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -405,6 +405,8 @@
+   // Widescreen: letterboxed frames (XFB much shorter than the logical frame buffer, e.g. 304
+   // lines for cutscenes) are presented stretched to the full height, their draws compensated.
+   bool letterboxFill = false;
++  // The VI's horizontal scaler (AuroraSetXfbScaleX): composed XFBs are presented this much wider
++  float xfbScaleX = 1.f;
+   bool zFreeze = false;
+   Vec4<float> zFreezePlane{0.f, 0.f, 0.f, 0.f};
+   u32 zFreezePlaneGen = 0;
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -612,13 +612,16 @@
+ }
+ 
+ present::Request record_present(present::TargetSnapshot target, webgpu::TextureWithSampler source,
+-                                bool resample = true, float contentScaleY = 1.f) {
++                                bool resample = true, float contentScaleY = 1.f, float contentScaleX = 1.f) {
+   auto& frame = current_frame_packet();
+-  // contentScaleY: present the source this much taller than its pixels (letterbox fill)
++  // contentScaleY: present the source this much taller than its pixels (letterbox fill);
++  // contentScaleX: this much wider (the VI's horizontal scaler)
+   const auto contentHeight =
+       std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(source.size.height) * contentScaleY)));
++  const auto contentWidth =
++      std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(source.size.width) * contentScaleX)));
+   const auto viewport = webgpu::calculate_present_viewport(target.size.native_fb_width, target.size.native_fb_height,
+-                                                           source.size.width, contentHeight);
++                                                           contentWidth, contentHeight);
+   if (!resample) {
+     return {
+         .target = std::move(target),
+@@ -725,7 +728,10 @@
+       scaleY = logicalHeight / lines;
+     }
+   }
+-  auto request = record_present(efb.xfb, xfb_present_source(), resample, scaleY);
++  // The VI's horizontal scaler stretches a narrower frame buffer to the display's width (a game
++  // rendering 512 pixels wide is shown 640 wide)
++  const float scaleX = g_xfb.view ? gxs.xfbScaleX : 1.f;
++  auto request = record_present(efb.xfb, xfb_present_source(), resample, scaleY, scaleX);
+   request.primary = true;
+   request.imguiDrawData = std::move(drawData);
+   request.rmlBindGroup = std::move(rmlBindGroup);

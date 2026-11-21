@@ -1,0 +1,23 @@
+# Game data never goes in the repo: players bring their own discs.
+*.rvz
+*.iso
+*.gcm
+*.ciso
+*.wia
+*.dol
+*.rel
+orig/
+# Build output and generated (recompiled) code
+build/
+gen/
+# Local tool binaries
+.tools/
+__pycache__/
+*.pyc
+saves/
+user/
+mgs_snakes.log
+# The exe icon is the user's own image (res/icon.ico, built in when present)
+res/icon.ico
+# Working notes stay out of the public repository
+CLAUDE.md

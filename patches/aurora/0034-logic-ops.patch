@@ -1,0 +1,76 @@
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -130,31 +130,53 @@
+         .dstFactor = wgpu::BlendFactor::One,
+     };
+     break;
+-  case GX_BM_LOGIC:
++  case GX_BM_LOGIC: {
++    // WebGPU has no logic ops: each one becomes the blend equation (s * Fs + d * Fd, s the
++    // shader's output, d the EFB) that gives the op's result for channels at 0 or 1, what games
++    // use them for (masks): a & b = a * b, ~a = 1 - a, a | b = a + b * (1 - a). Ops that need
++    // a constant 1 have no such equation and get the nearest one, exact when the shader writes
++    // 1 (white), with a warning the first time.
++    using F = wgpu::BlendFactor;
++    const auto eq = [&](F s, F d) {
++      colorBlendComponent = {.operation = wgpu::BlendOperation::Add, .srcFactor = s, .dstFactor = d};
++    };
+     switch (op) {
+-      DEFAULT_FATAL("unsupported logic op {}", underlying(op));
+-    case GX_LO_CLEAR:
+-      colorBlendComponent = {
+-          .operation = wgpu::BlendOperation::Add,
+-          .srcFactor = wgpu::BlendFactor::Zero,
+-          .dstFactor = wgpu::BlendFactor::Zero,
+-      };
++      DEFAULT_FATAL("invalid logic op {}", underlying(op));
++    case GX_LO_CLEAR: eq(F::Zero, F::Zero); break;              // 0
++    case GX_LO_AND: eq(F::Zero, F::Src); break;                 // s & d
++    case GX_LO_REVAND: eq(F::OneMinusDst, F::Zero); break;      // s & ~d
++    case GX_LO_COPY: eq(F::One, F::Zero); break;                // s
++    case GX_LO_INVAND: eq(F::Zero, F::OneMinusSrc); break;      // ~s & d
++    case GX_LO_NOOP: eq(F::Zero, F::One); break;                // d
++    case GX_LO_XOR: eq(F::OneMinusDst, F::OneMinusSrc); break;  // s & ~d | ~s & d
++    case GX_LO_OR: eq(F::One, F::OneMinusSrc); break;           // s | d
++    // the rest, exact when s = 1:
++    case GX_LO_NOR:      // ~(s | d) -> 0
++    case GX_LO_INVCOPY:  // ~s -> 0
++      eq(F::Zero, F::Zero);
++      break;
++    case GX_LO_INV:   // ~d -> ~d (s * (1 - d))
++    case GX_LO_NAND:  // ~(s & d) -> ~d
++      eq(F::OneMinusDst, F::Zero);
+       break;
+-    case GX_LO_COPY:
+-      colorBlendComponent = {
+-          .operation = wgpu::BlendOperation::Add,
+-          .srcFactor = wgpu::BlendFactor::One,
+-          .dstFactor = wgpu::BlendFactor::Zero,
+-      };
++    case GX_LO_EQUIV:  // ~(s ^ d) -> d
++    case GX_LO_INVOR:  // ~s | d -> d
++      eq(F::Zero, F::One);
+       break;
+-    case GX_LO_NOOP:
+-      colorBlendComponent = {
+-          .operation = wgpu::BlendOperation::Add,
+-          .srcFactor = wgpu::BlendFactor::Zero,
+-          .dstFactor = wgpu::BlendFactor::One,
+-      };
++    case GX_LO_REVOR:  // s | ~d -> 1
++    case GX_LO_SET:    // 1 -> 1 (s + d * (1 - s))
++      eq(F::One, F::OneMinusSrc);
+       break;
+     }
++    static u32 s_warned = 0;
++    const u32 inexact = (1u << GX_LO_NOR) | (1u << GX_LO_EQUIV) | (1u << GX_LO_INV) | (1u << GX_LO_REVOR) |
++                        (1u << GX_LO_INVCOPY) | (1u << GX_LO_INVOR) | (1u << GX_LO_NAND) | (1u << GX_LO_SET);
++    if ((inexact >> underlying(op)) & 1 && !((s_warned >> underlying(op)) & 1)) {
++      s_warned |= 1u << underlying(op);
++      Log.warn("logic op {} approximated with blending", underlying(op));
++    }
++    break;
++  }
+     break;
+   }
+   if (dualSource) {
