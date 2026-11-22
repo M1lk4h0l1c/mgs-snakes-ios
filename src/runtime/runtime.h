@@ -129,6 +129,8 @@ std::string discFileAt(u64 off);  // "path+0xoffset" of the disc file containing
 void hwInit();
 void viFrameHook();  // called once per guest frame (XFB handoff)
 bool viIsFramebuffer(u32 addr);  // hw.cpp: has the VI been told to scan out this XFB?
+u32 viFlipCount();    // hw.cpp: times the VI was pointed at another frame buffer (flips)
+u32 viFrontBuffer();  // hw.cpp: the frame buffer the VI scans out now (top field), 0 if none yet
 void viSetRate(int fps);   // hw.cpp: retrace rate (60 = 59.94 Hz NTSC, or 90/120/144)
 double viRate();           // current retrace rate in Hz
 u32 viRetraceCount();      // retraces so far
@@ -139,6 +141,7 @@ void gameStateTick();         // hle_game.cpp: every retrace: [state] lines when
 std::string gameStateText();  // hle_game.cpp: what the game is doing, for the log (marker lines): "" while unknown
 u32 gameSym(const char* name);  // hle_game.cpp: an address from config/GGSEA4/symbols.txt, 0 if not identified
 bool cinematicSkip();                         // hle_game.cpp: a cinematic is being skipped
+bool gameInPlay();                            // hle_game.cpp: a stage the player plays (area*), not a menu or cutscene
 void setGameAspect(double aspect);  // hle_game.cpp: the game's camera aspect (widescreen)
 // hw.cpp: a display copy to dest lands at this line of the VI's (front or back) frame buffer
 bool viLocateCopy(u32 dest, u32 strideBytes, u32& line, u32& lines);
@@ -175,7 +178,11 @@ void touchEvent(const void* sdlEvent);
 void touchDraw();
 bool touchApply(void* padStatus);
 void setHudAnchoring(bool on);  // gfx/menu.cpp: widescreen HUD pieces at the screen edges (in flight)
+bool frameHadWorld();           // gfx/menu.cpp: the frame last shown drew the 3D scene (not an all-2D screen: the codec)
 void noteWidenedAspect(float aspect);  // gfx/menu.cpp: a projection aspect a camera was widened to
+// gfx/gx_bridge.cpp: the EFB (the frame just shown) copied into an RGB565 texture at addr, w x h,
+// as the game's own GXCopyTex would; false if the bridge is not running
+bool snapshotFrameToTexture(u32 addr, u32 w, u32 h);
 void buttonIconsUpdate();  // gfx/button_icons.cpp: Xbox / PlayStation button prompts per the setting, controller and bindings
 void buttonIconsNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes);  // a bound texture (baked prompts)
 void setMenuTiling(bool on);    // gfx/gx_bridge.cpp: widescreen menu backgrounds tiled into the sides
@@ -186,6 +193,8 @@ namespace input {
 void init(bool pads);  // pads: Aurora PAD (after the window exists); false = R2_INPUT script only
 void poll();  // once per frame: Aurora pads/keyboard -> SI controller state
 void rumble(int chan, u32 cmd);  // SI motor bits: 0 stop, 1 rumble, 2 hard stop
+// the MGS2 button layout's View: the codec (the game's Start + A), sent for a moment (gfx/menu.cpp)
+void codecPress();
 bool isPlayStation(int sdlGamepadType);  // an SDL_GamepadType of a PS3 / PS4 / PS5 controller
 bool port1PlayStation();  // port 1's controller is a PlayStation one (as of the last poll; button prompts)
 // the settings' deadzone (round, rescaled) and sensitivity of the control stick or the C-stick; -1..1

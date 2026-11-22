@@ -1,0 +1,203 @@
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -393,6 +393,9 @@
+   float projYAdd = 0.f;         // NDC shift in y (screen-position sprites), after the scales
+   // Widescreen HUD: 2D pieces clearly on one side move to that edge (AuroraSetHudAnchoring).
+   bool hudAnchoring = false;
++  u32 dispCopyCount = 0;           // display copies so far: frame boundaries for the HUD's bookkeeping
++  bool scissorChanged = false;     // the game set a scissor since the last draw's widescreen scales
++  bool hudScissorAdjusted = false; // the render scissor follows a 2D draw kept at its 4:3 shape
+   // GX_AURORA_SET_SCREEN_SPACE_2D: orthographic draws in the target's own screen space
+   bool screenSpace2D = false;
+   // GX_AURORA_SET_FILL_SCREEN: draws stretched out to the target's edges, and the NDC shift
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -336,6 +336,8 @@
+ 
+ void set_logical_scissor(const gfx::ClipRect& scissor) noexcept {
+   g_gxState.logicalScissor = scissor;
++  g_gxState.scissorChanged = true;
++  g_gxState.hudScissorAdjusted = false;
+   set_render_scissor(map_logical_scissor(g_gxState.logicalScissor));
+ }
+ 
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -295,6 +295,7 @@
+ void bp_efb_copy(u8, u32 value) noexcept {
+   const bool clear = reg_get(value, 1, 11) != 0;
+   if (reg_get(value, 1, 14) != 0) {
++    ++g_gxState.dispCopyCount;
+     copy_disp(clear);
+   } else {
+     copy_tex(g_gxState.texCopyDest, clear);
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -537,6 +537,76 @@
+   return picture;
+ }
+ 
++// The current scissor in NDC of the logical viewport (the 4:3 frame's own coordinates, y up).
++bool scissor_ndc(float& x0, float& x1, float& y0, float& y1) noexcept {
++  const auto& vp = g_gxState.logicalViewport;
++  const auto& sc = g_gxState.logicalScissor;
++  if (vp.width <= 0.f || vp.height <= 0.f) {
++    return false;
++  }
++  x0 = 2.f * (static_cast<float>(sc.x) - vp.left) / vp.width - 1.f;
++  x1 = 2.f * (static_cast<float>(sc.x + sc.width) - vp.left) / vp.width - 1.f;
++  y0 = 1.f - 2.f * (static_cast<float>(sc.y + sc.height) - vp.top) / vp.height;
++  y1 = 1.f - 2.f * (static_cast<float>(sc.y) - vp.top) / vp.height;
++  return true;
++}
++
++// HUD anchoring of pieces that do not sit far enough out on their own:
++// - A piece clipped to a small scissor on one side belongs to the element that scissor frames
++//   (The Twin Snakes' radar: its map lines, clipped to the radar's box, go anywhere around it -
++//   some moved with the box and some stayed, and the box showed part of its map).
++// - A piece inside one that went to an edge (this frame or the last) goes with it (the life bar's
++//   red damage mark at the bar's inner end stayed in the middle of the screen).
++struct AnchoredRect {
++  float minX, maxX, minY, maxY;
++  bool right;
++};
++std::array<std::vector<AnchoredRect>, 2> sAnchored; // [0] this frame, [1] the last
++u32 sAnchoredFrame = 0;
++
++void anchored_frame() noexcept {
++  if (sAnchoredFrame != g_gxState.dispCopyCount) {
++    sAnchoredFrame = g_gxState.dispCopyCount;
++    std::swap(sAnchored[0], sAnchored[1]);
++    sAnchored[0].clear();
++  }
++}
++
++void note_anchored(float minX, float maxX, float minY, float maxY, bool right) noexcept {
++  if (sAnchored[0].size() < 256 && maxX > minX && maxY > minY) {
++    sAnchored[0].push_back({minX, maxX, minY, maxY, right});
++  }
++}
++
++// 1: inside a piece anchored right, -1: left, 0: neither
++int contained_side(float minX, float maxX, float minY, float maxY) noexcept {
++  constexpr float tol = 0.02f;
++  for (const auto& list : sAnchored) {
++    for (const auto& r : list) {
++      if (minX >= r.minX - tol && maxX <= r.maxX + tol && minY >= r.minY - tol && maxY <= r.maxY + tol) {
++        return r.right ? 1 : -1;
++      }
++    }
++  }
++  return 0;
++}
++
++// 1: the scissor frames a HUD element at the right, -1: at the left, 0: neither
++int scissor_side() noexcept {
++  float x0, x1, y0, y1;
++  if (!scissor_ndc(x0, x1, y0, y1) || x1 - x0 > 0.8f) {
++    return 0;
++  }
++  const float center = (x0 + x1) * 0.5f;
++  if (x0 >= 0.f && center > HudAnchorCenter) {
++    return 1;
++  }
++  if (x1 <= 0.f && center < -HudAnchorCenter) {
++    return -1;
++  }
++  return 0;
++}
++
+ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim, float k,
+                       float v) noexcept {
+   if (g_gxState.screenSpace2D) {
+@@ -575,11 +645,27 @@
+     return {1.f / k, 1.f / v, 1.f, center * (sScenePersp.x - 1.f / k), cy * (sScenePersp.y - 1.f / v)};
+   }
+   // HUD anchoring: x_ndc' = (x_ndc +- 1) / k -+ 1 keeps the piece's distance to its edge
+-  if (g_gxState.hudAnchoring && minX >= 0.f && center > HudAnchorCenter) {
+-    return {1.f / k, 1.f / v, 1.f, 1.f - 1.f / k};
+-  }
+-  if (g_gxState.hudAnchoring && maxX <= 0.f && center < -HudAnchorCenter) {
+-    return {1.f / k, 1.f / v, 1.f, 1.f / k - 1.f};
++  if (g_gxState.hudAnchoring) {
++    anchored_frame();
++    const ProjScale toRight{1.f / k, 1.f / v, 1.f, 1.f - 1.f / k};
++    const ProjScale toLeft{1.f / k, 1.f / v, 1.f, 1.f / k - 1.f};
++    if (const int side = scissor_side(); side != 0) {
++      float x0, x1, y0, y1;
++      scissor_ndc(x0, x1, y0, y1);
++      note_anchored(std::max(minX, x0), std::min(maxX, x1), std::max(minY, y0), std::min(maxY, y1), side > 0);
++      return side > 0 ? toRight : toLeft;
++    }
++    if (minX >= 0.f && center > HudAnchorCenter) {
++      note_anchored(minX, maxX, minY, maxY, true);
++      return toRight;
++    }
++    if (maxX <= 0.f && center < -HudAnchorCenter) {
++      note_anchored(minX, maxX, minY, maxY, false);
++      return toLeft;
++    }
++    if (const int side = contained_side(minX, maxX, minY, maxY); side != 0) {
++      return side > 0 ? toRight : toLeft;
++    }
+   }
+   return {1.f / k, 1.f / v};
+ }
+@@ -620,6 +706,38 @@
+   return rtt;
+ }
+ 
++// The scissor of a 2D draw kept at its 4:3 shape (and maybe moved to an edge): the game's clip
++// rect moves with the draw (x' = x * sx + tx in NDC of the render viewport). It was mapped across
++// the widened target like the 3D scene's, so a clipped 2D element (The Twin Snakes' radar map in
++// its box) showed only where its own 4:3 box and that stretched rect overlapped. Only real clip
++// rects: one covering the frame stays as it is (and needs no command per draw).
++void apply_hud_scissor(const ProjScale& ps, float k) noexcept {
++  auto& s = g_gxState;
++  float x0, x1, y0, y1;
++  const bool kept2D = k != 1.f && s.projType == GX_ORTHOGRAPHIC && !s.screenSpace2D && ps.x == 1.f / k;
++  if (!kept2D || !scissor_ndc(x0, x1, y0, y1) || (x0 <= -0.99f && x1 >= 0.99f && y0 <= -0.99f && y1 >= 0.99f)) {
++    if (s.hudScissorAdjusted) {
++      s.hudScissorAdjusted = false;
++      set_render_scissor(map_logical_scissor(s.logicalScissor));
++    }
++    return;
++  }
++  const auto& rv = s.renderViewport;
++  const auto target = gfx::get_render_target_size();
++  const auto toX = [&](float n) { return rv.left + (n * ps.x + ps.xAdd + 1.f) * 0.5f * rv.width; };
++  const auto toY = [&](float n) { return rv.top + (1.f - (n * ps.y + ps.yAdd)) * 0.5f * rv.height; };
++  const auto left = std::clamp(static_cast<int32_t>(std::floor(toX(x0))), 0, static_cast<int32_t>(target.x));
++  const auto right = std::clamp(static_cast<int32_t>(std::ceil(toX(x1))), left, static_cast<int32_t>(target.x));
++  const auto top = std::clamp(static_cast<int32_t>(std::floor(toY(y1))), 0, static_cast<int32_t>(target.y));
++  const auto bottom = std::clamp(static_cast<int32_t>(std::ceil(toY(y0))), top, static_cast<int32_t>(target.y));
++  const gfx::ClipRect r{left, top, right - left, bottom - top};
++  const auto& cur = s.renderScissor;
++  if (!s.hudScissorAdjusted || cur.x != r.x || cur.y != r.y || cur.width != r.width || cur.height != r.height) {
++    set_render_scissor(r);
++    s.hudScissorAdjusted = true;
++  }
++}
++
+ ProjScale widescreen_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim) noexcept {
+   const float k = widescreen_factor();
+   const float v = k == 1.f ? 1.f : letterbox_factor();
+@@ -1198,13 +1316,17 @@
+   // keeps its widescreen scales: no per-draw work, and an element moves as one.
+   // (Screen-position sprites each have their own center, draws filling the screen their own
+   // extent: always.)
++  // (A new scissor counts as a change: it can decide where a HUD piece goes, and its rect follows
++  // the draw's scales.)
+   const bool unchanged = g_gxState.dirty == 0 && fmt == sDrawCache.lastDrawFmt && !g_gxState.fillScreen &&
+-                         !is_screen_sprite(static_cast<GXPrimitive>(prim), vtxCount);
++                         !g_gxState.scissorChanged && !is_screen_sprite(static_cast<GXPrimitive>(prim), vtxCount);
+   if (!unchanged) {
++    g_gxState.scissorChanged = false;
+     auto ps = widescreen_scale(fmt, verts, vtxCount, vtxSize, static_cast<GXPrimitive>(prim));
+     if (g_gxState.fillScreen) {
+       ps = fill_screen_scale(ps, fmt, verts, vtxCount, vtxSize);
+     }
++    apply_hud_scissor(ps, widescreen_factor());
+     if (ps.x != g_gxState.projXScale || ps.y != g_gxState.projYScale || ps.xOffset != g_gxState.projXOffsetScale ||
+         ps.xAdd != g_gxState.projXAdd || ps.yAdd != g_gxState.projYAdd) {
+       g_gxState.projXScale = ps.x;

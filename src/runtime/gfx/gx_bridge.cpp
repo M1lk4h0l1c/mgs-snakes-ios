@@ -73,6 +73,19 @@ u64 s_frames = 0;
 u64 s_vblanks = 0;    // retraces seen (R2_GX_SKIP windows)
 u32 s_frameDraws = 0;  // draws so far in this presented frame (R2_GX_SKIP i<from>-<to>)
 bool s_topCopied = false;  // this frame already has a display copy at the XFB's first line
+// The EFB still holds exactly the picture the last complete display copy took: nothing drawn
+// and no clearing copy since. The Twin Snakes copies a finished picture a second time, into the
+// other XFB, at the next retrace when its next frame is not ready yet (that XFB is drawn over
+// before the VI shows it). Aurora starts each frame from a cleared EFB, so presenting that copy
+// showed a black frame - until the next picture came, often half the time in a slow scene.
+bool s_efbFresh = false;
+u64 s_recopies = 0;  // such copies left out
+// Pictures copied into an XFB the VI never showed (see the display copy below): where and at
+// which flip count the last complete picture went, how many in a row were held back
+u32 s_lastPictureDest = 0, s_lastPictureFlips = 0, s_hiddenRun = 0;
+u64 s_hiddenRuns = 0;
+u32 s_frameWorldDraws = 0;  // draws with a perspective projection in this frame (the 3D scene)
+u32 s_xfbLines = 0;        // lines in the XFB the VI shows (xfbLines; letterbox fill depends on it)
 
 // --- raw state shadowed from the stream ---
 u32 s_bpMask = 0xFFFFFF;
@@ -360,6 +373,8 @@ void endFrame() {
     frameLog(endStart, endDone);
     diagFramePresented(s_frameDraws, endDone - endStart);  // session log: perf lines, stall reports (profiler.cpp)
     tileFrameEnd();
+    hudFrameEnd(s_frameWorldDraws >= 20);  // (a few perspective draws could be a 2D screen's detail)
+    s_frameWorldDraws = 0;
     s_inFrame = false;
     s_frames++;
     s_frameDraws = 0;
@@ -736,6 +751,14 @@ void prepareCopy(u32 cp) {
     const u32 dw = half ? (w + 1) / 2 : w, dh = half ? (h + 1) / 2 : h;
     const u32 dest = (s_bp[0x4B] & 0xFFFFFF) << 5;
     u8* host = physPtr(dest, 32);
+    if (s_copyLog) {  // texture copies: each kind (destination, size, format) its first 3 times, then every 1,000th
+        static std::unordered_map<u64, u32> seen;
+        const u64 key = (u64(dest) << 32) ^ (u64(w) << 20) ^ (u64(h) << 8) ^ copyFormat(cp) ^ (half ? 1u << 31 : 0);
+        const u32 n = ++seen[key];
+        if (n <= 3 || n % 1000 == 0)
+            logf("gfx", "texture copy src %u,%u %ux%u%s -> %08X format %u%s (%u draws in the frame; copy %u of its kind)", left,
+                 top, w, h, half ? " half" : "", dest, copyFormat(cp), (cp & (1u << 11)) ? ", clear" : "", s_frameDraws, n);
+    }
     {
         CopyDest& d = s_copyDests[dest];
         const u32 fmt = copyFormat(cp);
@@ -1005,6 +1028,8 @@ std::vector<SkipRule> parseSkipRules() {
 bool skipDraw(u8 op) {
     static const std::vector<SkipRule> rules = parseSkipRules();
     const u32 draw = s_frameDraws++;
+    s_efbFresh = false;
+    if (s_projKnown && s_xfProj[6] == 0) s_frameWorldDraws++;
     static u64 announced = ~0ull;
     for (size_t i = 0; i < rules.size(); i++) {
         const SkipRule& r = rules[i];
@@ -1663,14 +1688,46 @@ void onCommand(const u8* p, u32 len) {
             const u32 h = ((s_bp[0x4A] >> 10) & 0x3FF) + 1;
             u32 line = 0, lines = 0;
             const bool shown = disp && viLocateCopy(dest, stride, line, lines);
+            const bool clears = v & (1u << 11);
+            // The picture just shown copied again into the other XFB (s_efbFresh): on the console
+            // it is drawn over before the VI shows that XFB, so it is no frame of its own here.
+            if (shown && s_efbFresh && s_frameDraws == 0) {
+                if (s_recopies++ == 0 || s_copyLog)
+                    logf("gfx", "display copy to %08X of the picture just shown (nothing drawn since): not shown again", dest);
+                s_efbFresh = !clears;
+                return;
+            }
             // Reaching the bottom completes the frame. So does a second copy to the top (a
             // frame that never reached the bottom was a whole picture after all), which bounds
             // how many game frames can pile into one of Aurora's. Battle of Hoth's intro copies
             // its first 304-line frame while the VI still scans 450 lines (the new VI setup
             // lands at the next retrace), the second into an XFB the VI does not show yet, and
             // only the third completes: ~54,000 draws in one frame (Aurora patch 0018).
-            const bool completes = shown && (line + h >= lines || (line == 0 && s_topCopied));
+            bool completes = shown && (line + h >= lines || (line == 0 && s_topCopied));
             if (shown && line == 0) s_topCopied = true;
+            // A complete picture copied into the XFB the last one went to, with the VI pointed
+            // nowhere else since and not showing that XFB: the earlier one never reached the
+            // screen, and this one does only if a flip follows. The Twin Snakes renders on through
+            // a stage load without flipping (the VI held the logo's last frame for half a second):
+            // the logo's fading frames and two frames of the new stage, drawn before its fade-in,
+            // went to the hidden XFB, and presented, the stage's frames flashed on screen. Such
+            // pictures stay in the Aurora frame unpresented (the next one shown replaces them), up
+            // to a bound that keeps one Aurora frame from growing without end.
+            bool hiddenPicture = false;
+            if (completes) {
+                const u32 flips = viFlipCount();
+                hiddenPicture = dest == s_lastPictureDest && flips == s_lastPictureFlips && dest != viFrontBuffer() &&
+                                s_hiddenRun < 120 && s_frameDraws < 40000;
+                s_lastPictureDest = dest;
+                s_lastPictureFlips = flips;
+                if (hiddenPicture) {
+                    if (s_hiddenRun++ == 0 && (s_hiddenRuns++ == 0 || s_copyLog))
+                        logf("gfx", "pictures copied into an XFB the VI does not show (%08X, no flip since the last one): not presented", dest);
+                    completes = false;
+                } else {
+                    s_hiddenRun = 0;
+                }
+            }
             if (disp && s_copyLog)
                 logf("gfx", "display copy src %u,%u %ux%u stride %u -> %08X: %s line %u of %u (%u draws in the frame)", s_bp[0x49] & 0x3FF,
                      (s_bp[0x49] >> 10) & 0x3FF, (s_bp[0x4A] & 0x3FF) + 1, h, stride, dest, shown ? "XFB" : "not in XFB",
@@ -1686,11 +1743,18 @@ void onCommand(const u8* p, u32 len) {
                 fifo::write_u8(0x61);
                 fifo::write_u32(0x52000000u | tex);
                 fifo::publish();
+                if (clears) s_efbFresh = false;
                 return;
             }
+            if (clears) s_efbFresh = false;
+            else if (completes || hiddenPicture) s_efbFresh = true;
             if (completes && !s_xfb) {  // present the EFB as it is before the copy clears it
                 endFrame();
                 ensureFrame();
+            }
+            if (shown && lines != s_xfbLines) {
+                s_xfbLines = lines;
+                applyLetterboxFill();
             }
             if (shown) {
                 aur(GX_AURORA_LOAD_DISP_COPY_DST);
@@ -1974,6 +2038,32 @@ std::string stats() {
     return out;
 }
 
+// The game's frame snapshot (hle_XfbToTexture): an EFB copy to a texture, made through the same
+// path as the game's own copies (onCommand: the bridge's bookkeeping, then Aurora), with the
+// game's copy registers put back after it.
+bool snapshotFrameToTexture(u32 addr, u32 w, u32 h) {
+    if (!s_inFrame && !s_frames) return false;
+    auto bp = [](u32 v) {
+        const u8 cmd[5] = {0x61, u8(v >> 24), u8(v >> 16), u8(v >> 8), u8(v)};
+        onCommand(cmd, sizeof cmd);
+    };
+    const u32 saved[4] = {s_bp[0x49], s_bp[0x4A], s_bp[0x4B], s_bp[0x4D]};
+    logf("gfx", "frame snapshot to %08X (%ux%u RGB565) from the EFB; %u draws in the frame so far", addr, w, h, s_frameDraws);
+    bp(0xFEFFFFFFu);
+    bp(0x49000000u);                                                     // source: from the top left
+    bp(0x4A000000u | ((w - 1) & 0x3FF) | (((h - 1) & 0x3FF) << 10));     // w x h
+    bp(0x4B000000u | ((addr & 0x1FFFFFFF) >> 5));                        // destination
+    bp(0x4D000000u | ((w + 3) / 4));                                     // a row of 4x4 tiles of 32 bytes, in 32-byte lines
+    bp(0x52000000u | (4u << 4) | 3u);                                    // RGB565, clamped at the top and bottom; no clear
+    bp(0x49000000u | (saved[0] & 0xFFFFFF));
+    bp(0x4A000000u | (saved[1] & 0xFFFFFF));
+    bp(0x4B000000u | (saved[2] & 0xFFFFFF));
+    bp(0x4D000000u | (saved[3] & 0xFFFFFF));
+    return true;
+}
+
+u32 xfbLines() { return s_xfbLines; }
+
 }  // namespace rt::gfx
 
 // --- save states ----------------------------------------------------------------------------
@@ -2079,6 +2169,8 @@ void bridgeAfterLoad() {
         t.hashTb = 0;
     }
     setMenuTiling(false);
+    s_efbFresh = false;
+    s_lastPictureDest = s_lastPictureFlips = s_hiddenRun = 0;
     logf("state", "renderer state replayed");
 }
 

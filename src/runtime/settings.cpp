@@ -60,15 +60,14 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "msaa") s.msaa = n >= 4 ? 4 : 1;
     else if (key == "anisotropy") s.anisotropy = n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
     else if (key == "aspect") {
-        if (n >= 0 && n <= 3) s.aspect = Aspect(n);
-        else if (n == 4) s.aspect = Aspect::R21_9;  // 32:9 (retired: kMaxAspect)
-        else if (n == 5) s.aspect = Aspect::Window;
+        if (n >= 0 && n < int(Aspect::Count)) s.aspect = Aspect(n);
     }
     else if (key == "fps") { for (int f : kFpsChoices) if (f == n) s.fps = n; }
     else if (key == "show_fps") s.showFps = parseBool(value);
     else if (key == "ubershaders") s.ubershaders = parseBool(value);
     else if (key == "precompile_shaders") s.precompileShaders = parseBool(value);
     else if (key == "hud_edges") s.hudEdges = parseBool(value);
+    else if (key == "button_layout") s.buttonLayout = value == "gamecube" ? 1 : 0;
     else if (key == "tile_menus") s.tileMenus = parseBool(value);
     else if (key == "game_dither") s.gameDither = parseBool(value);
     else if (key == "volume") s.volume = n < 0 ? 0 : n > 100 ? 100 : n;
@@ -205,11 +204,12 @@ std::string summary() {
              "disc_path=%s launcher=%d check_updates=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d hud_edges=%d tile_menus=%d game_dither=%d "
              "show_fps=%d volume=%d background_audio=%d speakers=%s skip_logos=%d skip_cutscenes=%d fast_disc=%d invincible=%d "
              "infinite_lives=%d infinite_ammo=%d perfect_stats=%d all_craft=%d custom_textures=%d prefetch_textures=%d "
-             "textures_folder=%s button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d bumper_clicks=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
+             "textures_folder=%s button_layout=%s button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d bumper_clicks=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.launcher, s.checkUpdates, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.hudEdges,
              s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.skipLogos, s.skipCutscenes,
              s.fastDisc, s.invincible, s.infiniteLives, s.infiniteAmmo, s.perfectStats, s.allCraft, s.customTextures,
-             s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.bumperClicks, gyroModeName(s.gyroMode),
+             s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
+             buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.bumperClicks, gyroModeName(s.gyroMode),
              s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.stateSlot, s.achievements, s.raUser.empty() ? "-" : s.raUser.c_str(),
              s.raNotifications, s.raEncore);
     return b;
@@ -237,7 +237,7 @@ void save() {
     fprintf(f, "# anisotropic filtering forced on: 1 off (the game's own), 2, 4, 8, 16\n");
     fprintf(f, "anisotropy=%d\n", s.anisotropy);
     fprintf(f, "# 0 4:3, 1 16:9, 2 16:10, 3 21:9, 5 match the window (at most 21:9)\n");
-    fprintf(f, "aspect=%d\n", s.aspect == Aspect::Window ? 5 : int(s.aspect));
+    fprintf(f, "aspect=%d\n", int(s.aspect));
     fprintf(f, "fps=%d\n", s.fps);
     fprintf(f, "show_fps=%d\n", s.showFps);
     fprintf(f, "# a generic shader draws objects whose own shader is still compiling (no pop-in)\n");
@@ -245,6 +245,8 @@ void save() {
     fprintf(f, "# every shader this PC has seen compiled before the game starts (0: start at once, shaders compile in play)\n");
     fprintf(f, "precompile_shaders=%d\n", s.precompileShaders);
     fprintf(f, "hud_edges=%d\n", s.hudEdges);
+    fprintf(f, "# a controller's buttons: mgs2 (as in Metal Gear Solid 2, Master Collection) or gamecube (as bound)\n");
+    fprintf(f, "button_layout=%s\n", s.buttonLayout ? "gamecube" : "mgs2");
     fprintf(f, "tile_menus=%d\n", s.tileMenus);
     fprintf(f, "# the game's own dither pattern (made for 640x480: a grid at higher resolutions)\n");
     fprintf(f, "game_dither=%d\n", s.gameDither);
@@ -329,6 +331,7 @@ const char* aspectName(Aspect a) {
     case Aspect::R16_9: return "16:9 widescreen";
     case Aspect::R16_10: return "16:10";
     case Aspect::R21_9: return "21:9 ultrawide";
+    case Aspect::R32_9: return "32:9 super ultrawide";
     case Aspect::Window: return "Match window";
     default: return "?";
     }
@@ -385,7 +388,8 @@ float aspectValue(Aspect a) {
     switch (a) {
     case Aspect::R16_9: return 16.f / 9.f;
     case Aspect::R16_10: return 16.f / 10.f;
-    case Aspect::R21_9: return 64.f / 27.f;  // 2560x1080 / 3440x1440 class panels
+    case Aspect::R21_9: return 64.f / 27.f;  // 2560x1080 / 3440x1440 / 5120x2160 class panels
+    case Aspect::R32_9: return 32.f / 9.f;   // 5120x1440 / 7680x2160
     case Aspect::Window: return -1.f;
     default: return 4.f / 3.f;  // the game's own aspect, pillarboxed in a wider window
     }

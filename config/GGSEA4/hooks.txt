@@ -41,3 +41,9 @@ entry   VMDsiHandler
 # event, so between passes it waits for one: each pass was a full context save and load here,
 # most of the game thread's time (profile, the opening), and the game thread never idled.
 idle    8004BEE4
+
+# Widescreen: the game's views projected (and culled) for the display aspect (src/runtime/hle_game.cpp)
+hle     MakeProjection
+
+# The codec's background: the frame on screen copied on the GPU (src/runtime/hle_game.cpp)
+hle     XfbToTexture

@@ -693,7 +693,16 @@ bool enumRow(const char* text, E& value, const char* (*name)(E), const char* hel
     return true;
 }
 
+void infoRow(const char* text, const std::string& value, const char* help, ImU32 col);  // (below)
+
 bool fpsRow(const char* text, int& fps, const char* help) {
+    if (!settings::kGameHighFps) {  // (60 only for now: see settings.h kGameHighFps)
+        infoRow(text, "60 FPS",
+                "The game's own 60 for now: above it the game ran too fast. Higher frame rates come with a "
+                "high frame rate mode for this game.",
+                kDim);
+        return false;
+    }
     const bool sel = rowBegin(text, help);
     constexpr int n = int(std::size(settings::kFpsChoices));
     int cur = 0;
@@ -1176,10 +1185,10 @@ void pageDisplay(settings::Settings& s) {
         }
     }
     if (enumRow("Aspect ratio", s.aspect, settings::aspectName,
-                "Widescreen widens the 3D view and fills the screen in cutscenes. At most 21:9: a wider window "
+                "Widescreen widens the 3D view and fills the screen in cutscenes. At most 32:9: a wider window "
                 "gets bars at the sides."))
         s_changed = s_display = true;
-    if (toggleRow("HUD at screen edges", s.hudEdges, "Widescreen: the flight HUD sits at the edges of the screen."))
+    if (toggleRow("HUD at screen edges", s.hudEdges, "Widescreen: the radar and other HUD pieces sit at the edges of the screen."))
         s_changed = true;
     if (toggleRow("Fill menu backgrounds", s.tileMenus,
                   "Widescreen: the menus' panel backgrounds repeat into the sides of the screen."))
@@ -2168,6 +2177,23 @@ void pageControls() {
     hotkeys::captureTick();
     if (s_hotkeyWasCapturing && !hotkeys::capturing()) s_navBackTb = tbNow() + kTbClock / 4;  // (its release is no menu press)
     s_hotkeyWasCapturing = hotkeys::capturing();
+    heading("BUTTON LAYOUT");
+    {
+        settings::Settings& st = settings::get();
+        const bool sel = rowBegin("Controller layout",
+                                  "MGS2: as in Metal Gear Solid 2 (Master Collection). In play A crouches and crawls, "
+                                  "B punches, X uses the weapon, Y is the action button, RB first person view, LT / RT "
+                                  "items / weapons, Menu pauses, a tap of View opens the codec (Back + Start opens this "
+                                  "menu); in menus A confirms and B cancels. GameCube: the GameCube buttons as bound "
+                                  "below.");
+        static const char* const kNames[] = {"MGS2", "GAMECUBE"};
+        const int cur = std::clamp(st.buttonLayout, 0, 1);
+        const int next = choiceStep(cur, 2, selector("layout", kNames[cur], cur > 0, cur < 1, sel), sel);
+        if (next != cur) {
+            st.buttonLayout = next;
+            s_changed = true;
+        }
+    }
     heading("CONTROL STICK");
     {
         settings::Settings& st = settings::get();
@@ -2827,8 +2853,18 @@ bool launcherFrame() {
     return true;
 }
 
-void setHudAnchoring(bool on) {
+// HUD anchoring: wanted by the game's state (hle_game.cpp: in play, the setting on), and applied
+// while the frames shown draw the 3D scene (hudFrameEnd, from the bridge's end of frame). The
+// codec opens in play but is all 2D: its portraits sit at the sides of the 4:3 frame and moved to
+// the screen edges while the lines joining them to the frequency panel stayed - it keeps its 4:3
+// layout. (The frame after the codec opens or closes follows one frame late.)
+static bool s_hudWanted = false, s_frameWorld = false;
+void setHudAnchoring(bool on) { s_hudWanted = on; }
+bool frameHadWorld() { return s_frameWorld; }
+void hudFrameEnd(bool world) {
+    s_frameWorld = world;
     static bool last = false;
+    const bool on = s_hudWanted && world;
     if (on != last) AuroraSetHudAnchoring(last = on);
 }
 
@@ -2911,6 +2947,13 @@ void menuEvent(const void* p) {
             s_backChord = false;
         } else if (s_backDown) {
             s_backChord = true;
+            // Back + Start: this menu (in the MGS2 button layout a tap of Back is the codec)
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_START && (!automatedRun() || getenv("R2_HOTKEY_TEST"))) {
+                logf("menu", "controller Back + Start: %s", s_open ? "close" : "open");
+                s_usingPad = true;
+                if (!s_open) s_padDevice = aurora::pad::port_controller(0) != 0;
+                setOpen(!s_open);
+            }
         }
     } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && s_backDown && e.gaxis.value > 16000 &&
                (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
@@ -2918,7 +2961,11 @@ void menuEvent(const void* p) {
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) {
         const bool toggle = s_backDown && !s_backChord && (!automatedRun() || getenv("R2_HOTKEY_TEST"));
         s_backDown = false;
-        if (toggle) {
+        // the MGS2 button layout in play: View is the codec, as in Metal Gear Solid 2 (input.cpp)
+        if (toggle && !s_open && !s_launcher && settings::get().buttonLayout == 0 && gameInPlay()) {
+            logf("menu", "controller Back: the codec");
+            input::codecPress();
+        } else if (toggle) {
             logf("menu", "controller Back: %s", s_open ? "close" : "open");
             s_usingPad = true;
             if (!s_open) s_padDevice = aurora::pad::port_controller(0) != 0;  // Controls shows the controller's
@@ -2933,7 +2980,7 @@ void toast(const std::string& text) {
 }
 
 // The aspect Aurora renders at: the setting's, or the window's (-1) up to settings::kMaxAspect -
-// a wider window gets a fixed 21:9 frame with bars at the sides.
+// a wider window gets a fixed 32:9 frame with bars at the sides.
 static float s_appliedAspect = 0.f;
 
 static float displayAspect() {
@@ -2957,19 +3004,33 @@ int uberShaderMode() {
     return uberEnv ? atoi(uberEnv) : settings::get().ubershaders ? 1 : 0;
 }
 
+// Aurora's letterbox fill: an XFB shorter than the frame is shown at the frame's full height.
+// Widescreen: always (letterboxed cinematics fill the screen). 4:3: only slightly short ones.
+// The Twin Snakes shows 448 of 480 lines, drawn with a 4:3 projection (on a TV they filled the
+// visible height); with bars above and below its 4:3 picture was squashed by 448/480 (the dock's
+// CALL box 39 px tall in 4:3, 41 in widescreen; the Konami logo 145 against 154). Clearly
+// letterboxed frames keep their bars at 4:3.
+void applyLetterboxFill() {
+    const u32 lines = xfbLines();
+    const bool fill = settings::get().aspect != settings::Aspect::R4_3 || (lines != 0 && lines * 100 >= 480 * 85);
+    static int last = -1;
+    if (int(fill) == last) return;
+    last = fill;
+    AuroraSetLetterboxFill(fill);
+}
+
 void applyDisplaySettings() {
     const settings::Settings& s = settings::get();
     VISetFrameBufferScale(settings::resolutionScale(s.resolution));
     applyDisplayAspect();
     AuroraSetUberShaders(uberShaderMode());
     AuroraSetForcedAnisotropy(u16(s.anisotropy));  // (Aurora patch 0030)
-    // widescreen: letterboxed cinematics fill the screen (4:3 keeps the original bars)
-    AuroraSetLetterboxFill(s.aspect != settings::Aspect::R4_3);
+    applyLetterboxFill();
     if (SDL_Window* w = aurora_get_window()) {
         const bool full = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;
         if (full != s.fullscreen) SDL_SetWindowFullscreen(w, s.fullscreen);
     }
-    viSetRate(s.fps);
+    viSetRate(settings::appliedFps(s.fps));
 }
 
 // Before the game starts, every pipeline in the cache is built (gx_bridge.cpp precompileShaders);
@@ -3017,7 +3078,7 @@ void drawShaderProgress(u32 done, u32 total, u64 texDone, u64 texTotal, u64 texB
 void menuDraw() {
     // widescreen: the game's cameras take the aspect the frame is rendered at (so they also cull
     // for it); 4:3 restores the original
-    applyDisplayAspect();  // match window: a resize may cross the 21:9 limit
+    applyDisplayAspect();  // match window: a resize may cross the 32:9 limit
     {
         u32 w = 0, h = 0;
         AuroraGetRenderSize(&w, &h);

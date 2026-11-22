@@ -9,16 +9,16 @@ namespace rt::settings {
 
 enum class Resolution : int { Window = 0, X1, X2, X3, X4K, Count };  // internal (EFB) resolution
 // settings.ini keeps the numbers of the old list: 0 4:3, 1 16:9, 2 16:10, 3 21:9, 4 (was 32:9:
-// now 21:9), 5 match the window
-enum class Aspect : int { R4_3 = 0, R16_9, R16_10, R21_9, Window, Count };
+// 32:9 again), 5 match the window
+enum class Aspect : int { R4_3 = 0, R16_9, R16_10, R21_9, R32_9, Window, Count };  // (stored as these numbers)
 // gyro aiming (gyro.cpp): when the controller's gyro steers. Held / Paused / Toggle use gyroButton.
 enum class GyroMode : int { Off = 0, Always, Held, Toggle, Paused, Count };
 
-// The widest aspect rendered (21:9); a wider window gets bars at the sides. Wider views make the
-// game's cameras cull for more of the world and it keeps more in its virtual memory, which ARAM
-// backs (1536 4 KiB slots): the Battle of Hoth intro at 32:9 needed 387+ slots more in its first
-// second and stopped with "FATAL VM ERROR: Out of ARAM memory"; at 21:9 its gameplay uses ~1014.
-inline constexpr float kMaxAspect = 64.f / 27.f;
+// The widest aspect the game is rendered at: 32:9 (5120x1440 / 7680x2160 panels). A wider window
+// gets a 32:9 frame with bars at the sides. (Red Two stopped at 21:9 because Rogue Leader's own
+// VM pager ran out of ARAM slots for the wider view; the SDK VM library here has a fixed backing
+// store for all of its virtual memory, so a wider view only swaps more.)
+inline constexpr float kMaxAspect = 32.f / 9.f;
 
 // The game's button prompts (gfx/button_icons.cpp): Auto shows PlayStation symbols while port 1's
 // controller is a PlayStation one and Xbox buttons otherwise; Xbox / PlayStation always those;
@@ -52,6 +52,10 @@ struct Settings {
     Resolution resolution = Resolution::Window;
     Aspect aspect = Aspect::R4_3;
     bool hudEdges = true;  // widescreen: the flight HUD at the screen edges
+    // A controller's buttons (input.cpp): 0 as in Metal Gear Solid 2 (Master Collection) - in play A
+    // crouches, X uses the weapon, Menu pauses, View opens the codec; menus A confirm, B cancel - read
+    // by position on any controller; 1 the GameCube buttons as bound (the Controls page's rows)
+    int buttonLayout = 0;
     bool tileMenus = true;  // widescreen: menu backgrounds continue into the sides
     // The game's own dither: a screen-space texture blended over every frame, sized for 640x480;
     // above that it shows as a coarse grid (the Hoth sky). Off like Dolphin's "Disable Dithering" code.
@@ -101,7 +105,7 @@ struct Settings {
     bool raEncore = false;        // achievements already unlocked can trigger (and pop up) again
     // mods
     bool customTextures = true;  // texture packs in the textures folder (Dolphin's format; mods.cpp)
-    bool prefetchTextures = true;  // the packs loaded into memory up front (Dolphin's prefetch)
+    bool prefetchTextures = false;  // the packs loaded into memory up front (Dolphin's prefetch; off by default, the port rules)
     // A folder anywhere (picked in the MODS page's folder browser) whose texture packs load too,
     // besides Twin Snakes Recomp's own textures folder: e.g. a pack unpacked in ~/Downloads. Empty: none.
     std::string texturesFolder;
@@ -156,5 +160,11 @@ inline constexpr int kGyroSpeedMin = 10, kGyroSpeedMax = 400;
 float resolutionScale(Resolution r);  // Aurora frame buffer scale; 0 = the window's own size
 float aspectValue(Aspect a);          // width / height (4:3 = the game's own); -1 = the window's
 inline constexpr int kFpsChoices[] = {60, 90, 120, 144};
+// The Twin Snakes advances its logic once per frame it draws, paced by the retrace: above 60 Hz
+// it ran too fast and uneven (the dock at a 120 setting: 94-99 frames a second, half of them
+// half drawn). Until a high frame rate mode is found for it (as Red Two's frame delta for
+// Rogue Leader), the retrace stays at 60 whatever the setting says (the setting is kept).
+inline constexpr bool kGameHighFps = false;
+inline int appliedFps(int fps) { return kGameHighFps ? fps : 60; }
 
 }  // namespace rt::settings

@@ -1,0 +1,17 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -555,7 +555,13 @@
+ // a k times wider view.
+ bool render_to_texture_viewport() noexcept {
+   const auto& vp = g_gxState.logicalViewport;
+-  if (vp.width >= static_cast<float>(logical_fb_size().x) * 0.9f) {
++  // The frame is as wide as the picture the VI shows: a game that renders 512 of the EFB's 640
++  // and lets the VI's horizontal scaler stretch it (AuroraSetXfbScaleX) draws its whole picture
++  // into a 512-wide viewport. Copied to a texture once (The Twin Snakes does at boot), that
++  // viewport was taken for a render-to-texture pass and everything drawn in it lost its
++  // widescreen scaling: all 2D stretched across the wide frame.
++  const float frameWidth = static_cast<float>(logical_fb_size().x) / std::max(1.f, g_gxState.xfbScaleX);
++  if (vp.width >= frameWidth * 0.9f) {
+     return false; // the frame itself (copies of the whole EFB: refraction, the targeting computer)
+   }
+   const bool rtt = std::any_of(g_gxState.rttRects.begin(), g_gxState.rttRects.end(), [&](const gfx::ClipRect& r) {

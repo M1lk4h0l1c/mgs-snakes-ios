@@ -220,14 +220,20 @@ u16 viRead(u32 off) {
 // display copies into a scratch buffer the VI never shows.
 std::vector<u32> s_viFbs;
 u32 s_viTop[2] = {};  // the two most recent distinct top-field frame buffers (front and back)
+u32 s_viFlips = 0;    // times the VI was pointed at another top-field frame buffer
 
 void viNoteFb(u32 hiOff) {
     const u32 v = (u32(vi[hiOff / 2]) << 16) | vi[hiOff / 2 + 1];
     const u32 addr = (v & 0x10000000) ? (v & 0x00FFFFFF) << 5 : v & 0x00FFFFFF;  // POFF: address >> 5
     if (!addr) return;
+    // R2_VI_LOG: every top-field frame buffer the game points the VI at, with the active lines
+    // (0: VISetBlack), to see which XFB is on screen when
+    static const bool viLog = envFlag("R2_VI_LOG");
+    if (viLog && hiOff == 0x1C) logf("vi", "TFBL %08X (active lines %u)", addr, viXfbLines());
     if (hiOff == 0x1C && addr != s_viTop[0]) {
         s_viTop[1] = s_viTop[0];
         s_viTop[0] = addr;
+        s_viFlips++;
     }
     if (std::find(s_viFbs.begin(), s_viFbs.end(), addr) != s_viFbs.end()) return;
     if (s_viFbs.size() >= 32) s_viFbs.erase(s_viFbs.begin());
@@ -1079,8 +1085,12 @@ void onAi() {
     // Not while a cinematic is skipped: silent, and the audio clock must keep the game's pace.
     const u64 now = tbNow();
     constexpr u64 kAiWaitMax = kTbClock / 50;  // 20 ms
+    // The same for the SDK's AX library (The Twin Snakes): its AI interrupt builds the next
+    // command list and gives the DMA the other output buffer (AXOutNewFrame -> AIInitDMA). Taken
+    // late (the guest thread busy with a heavy frame: underwater at the dock), the boundary
+    // replayed the block just played - a step at every such 5 ms seam, clicking.
     if (s_audioSpeed == 1.0 && (dspCsr() & CSR_AIDMSK) && s_aiDue && now - s_aiDue < kAiWaitMax &&
-        musyxPlaying()) {
+        (musyxPlaying() || axDspActive())) {
         const u32 next = ((u32(dsp[0x30 / 2]) << 16) | dsp[0x32 / 2]) & 0x03FFFFE0;
         if ((dspCsr() & CSR_AIDINT) || next == s_aiDma.addr || musyxFrameBusy()) {
             schedule(EV_AI, now + kTbClock / 2000);
@@ -1266,6 +1276,8 @@ void peWrite(u32 off, u16 v) {
 }  // namespace
 
 bool viIsFramebuffer(u32 addr) { return std::find(s_viFbs.begin(), s_viFbs.end(), addr) != s_viFbs.end(); }
+u32 viFlipCount() { return s_viFlips; }
+u32 viFrontBuffer() { return s_viTop[0]; }
 
 u8* aramBase() { return s_aram.data(); }
 

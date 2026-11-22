@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "table.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -95,20 +96,81 @@ std::string gameStateText() {
     return areaText() + b;
 }
 
+// The current stage is one the player plays (area*): the MGS2 button layout's play buttons
+// (input.cpp), the codec on View (menu.cpp)
+bool s_inPlay = false;
+bool gameInPlay() { return s_inPlay; }
+
 // Every retrace (hw.cpp onVi): a [state] line whenever the area changes.
 void gameStateTick() {
     static std::string last;
     static u32 n = 0;
     if (++n % 15) return;  // (four times a second is enough)
+    // Widescreen HUD at the screen edges (the setting): in play and in cutscenes. Aurora moves 2D
+    // pieces that sit clearly at one side of the 4:3 frame (the life bar, the radar; the intro's
+    // scanner: its scale and readouts, its frame bars stretched to join them) out to that edge of
+    // the wide one; title screens and menus keep their 4:3 layout, and so do all-2D screens such
+    // as the codec (menu.cpp hudFrameEnd).
+    {
+        const std::string a = stageName("StageSlotA"), b = stageName("StageSlotB");
+        const std::string& cur = a.empty() ? b : a;
+        const char* kind = stageKind(cur);
+        s_inPlay = !strcmp(kind, "in play");
+        gfx::setHudAnchoring(settings::get().hudEdges && (s_inPlay || !strcmp(kind, "cutscene")));
+    }
     const std::string now = areaText();
     if (now == last) return;
     last = now;
     logf("state", "%s", now.c_str());
 }
 
-// The camera aspect for widescreen: the game's cameras are not identified yet (Aurora widens
-// the 3D view on its own; the game still culls for 4:3).
-void setGameAspect(double) {}
+// --- widescreen: the game's own views at the display aspect --------------------------------
+// The aspect the frame is rendered at (menu.cpp sets it every frame: the setting's or the
+// window's, 4:3 for the original).
+double s_gameAspect = 4.0 / 3.0;
+void setGameAspect(double aspect) { s_gameAspect = aspect > 0.5 ? aspect : 4.0 / 3.0; }
+
+// MakeProjection(out matrix r3, zoom f1, horizontal scale f2, vertical scale f3, center offset
+// f4 / f5, depth range f6 / f7 and f8 / one on the stack) builds a view's projection as a
+// uniform zoom times the projection proper. Every 3D view the game sets up comes through it
+// (ViewSetup at stage load; the dock: m00 2.0, m11 2.667), always at exactly 4:3: the
+// horizontal scale is 0.75 of the vertical one. Aurora widened those on the GPU, but the game
+// still culled for 4:3 - objects at the sides of a wide picture could go missing.
+// In widescreen the horizontal scale (and its center offset) shrinks by 4:3 over the display
+// aspect: the game projects and culls for the wide view itself, and Aurora is told this aspect
+// is already widened (noteWidenedAspect) so it shows the projection as it is.
+void hle_MakeProjection(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("MakeProjection"));
+    if (!orig) fatal("hle_MakeProjection: MakeProjection is not hooked at its symbols.txt address");
+    const double a = s_gameAspect;
+    const double sx = c.f[2], sy = c.f[3];
+    if (a > 4.0 / 3.0 + 0.01 && sx > 0.0 && sy > 0.0 && std::fabs(sx / sy - 0.75) < 0.005) {
+        const double k = (4.0 / 3.0) / a;
+        c.f[2] = sx * k;
+        c.f[4] *= k;
+        gfx::noteWidenedAspect(float(a));
+        static int logged = 0;
+        if (logged++ < 6)
+            logf("wide", "view projection for %.4f (from %08X): horizontal scale %.4f -> %.4f", a, c.lr, sx, c.f[2]);
+    }
+    orig(c);
+}
+
+// XfbToTexture 0x8004CB44 (xfb r3, texture r4): the game's snapshot of the frame on screen, made
+// as a codec call opens - the codec draws it behind itself, tinted and darkened (the scene the call
+// came in on, faint). It converts the XFB in main memory (YUYV) to an RGB565 texture on the CPU, but
+// display copies here stay on the GPU and never reach main memory: it converted zeros, which come
+// out solid green ((0, 135, 0), RGB565 0x0420), and the codec's background was green, not near
+// black. The EFB still holds the frame just shown (the game's display copies do not clear it), so
+// it is copied into that texture on the GPU instead, as an EFB copy the game made.
+void hle_XfbToTexture(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("XfbToTexture"));
+    if (!orig) fatal("hle_XfbToTexture: XfbToTexture is not hooked at its symbols.txt address");
+    const u32 rmode = rd32(gameSym("XfbRenderModePtr"));
+    const u32 w = rmode ? rd16(rmode + 4) : 0, h = rmode ? rd16(rmode + 6) : 0;
+    const bool black = rd32(gameSym("XfbToTextureBlack")) != 0;  // (it fills the texture black: as it is)
+    if (black || !w || !h || w > 1024 || h > 1024 || !gfx::snapshotFrameToTexture(c.r[4], w, h)) orig(c);
+}
 
 // Rogue Leader's passcode unlocks have no counterpart here: the menu lists none (state -1).
 namespace unlocks {

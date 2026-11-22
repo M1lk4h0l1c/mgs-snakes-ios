@@ -702,6 +702,119 @@ int port1Triggers(TriggerView& v) {
     return 1;
 }
 
+// --- the MGS2 button layout (settings button_layout=mgs2, the default) -----------------------------
+// Metal Gear Solid 2 in the Master Collection (Konami's manual): A crawl / confirm, B punch / cancel,
+// X weapon, Y action, RB first person view, LT item menu, RT weapon menu, the right stick the corner
+// camera, Menu pause, View codec. The Twin Snakes has the same moves on the GameCube's X (crouch),
+// B (punch), A (weapon), Y (action), Z (first person view), L / R (items / weapons) and the C-stick;
+// it pauses with Start + B and opens the codec with Start + A, and its menus confirm with A. So in
+// play the face buttons go by function (A -> X, X -> A), Menu sends Start + B and View the codec
+// (menu.cpp: a tap of Back; Back + Start opens this menu); in menus - the title's, the codec (an
+// all-2D frame) - A confirms and B cancels. The buttons are read by position (south, east, west,
+// north), the same on Xbox, PlayStation and Nintendo controllers; the D-pad, sticks and triggers
+// stay as bound. button_layout=gamecube: the GameCube buttons as bound (the Controls page).
+namespace {
+enum : u32 { kPhysSouth = 1, kPhysEast = 2, kPhysWest = 4, kPhysNorth = 8, kPhysStart = 16, kPhysRb = 32 };
+u32 s_phys = 0;  // port 1's controller's face buttons, Start and RB as last read (JoystickAccess held)
+bool s_physValid = false;
+// a combination sent for a moment: `first` from the start, `second` added after 3 retraces (the
+// game sees Start held, then A or B pressed)
+struct Pulse {
+    int frame = -1;
+    u16 first = 0, second = 0;
+};
+Pulse s_pulse;
+
+// R2_LAYOUT_TEST=<seconds> (automated runs): from then on port 1's buttons are scripted, no
+// controller read - south, west, east, north, RB, Start held 0.5 s each with 0.5 s between, then
+// a tap of View (the codec) - and the game's buttons are logged while each is held.
+double s_layoutTestAt = -2.0;
+int s_layoutTestLog = -1;  // the step whose buttons the next poll logs
+const char* const kLayoutTestNames[] = {"A (south)", "X (west)", "B (east)", "Y (north)", "RB", "Menu (Start)"};
+constexpr u32 kLayoutTestBits[] = {kPhysSouth, kPhysWest, kPhysEast, kPhysNorth, kPhysRb, kPhysStart};
+bool layoutTest() {
+    if (s_layoutTestAt < -1.0) s_layoutTestAt = getenv("R2_LAYOUT_TEST") ? atof(getenv("R2_LAYOUT_TEST")) : -1.0;
+    if (s_layoutTestAt < 0) return false;
+    static const u64 t0 = tbNow();
+    const double t = double(tbNow() - t0) / double(kTbClock) - s_layoutTestAt;
+    if (t < 0) return false;
+    s_physValid = true;
+    const int step = int(t / 0.5);
+    s_phys = (step % 2 == 0 && step / 2 < 6) ? kLayoutTestBits[step / 2] : 0;
+    static int logged = -1;
+    const double into = t - step * 0.5;
+    if (step % 2 == 0 && step / 2 < 6 && into > 0.25 && logged != step) {
+        logged = step;
+        s_layoutTestLog = step / 2;
+    }
+    static bool codec = false;
+    if (step == 12 && !codec) {
+        codec = true;
+        codecPress();
+    }
+    return true;
+}
+
+void readPhysical() {
+    if (layoutTest()) return;
+    s_physValid = false;
+    const auto src = aurora::pad::port_controller(0);
+    SDL_Gamepad* g = src ? SDL_GetGamepadFromID(aurora::input::gamepad_for_source(src)) : nullptr;
+    if (!g) return;
+    s_physValid = true;
+    s_phys = (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_SOUTH) ? kPhysSouth : 0) |
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_EAST) ? kPhysEast : 0) |
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_WEST) ? kPhysWest : 0) |
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_NORTH) ? kPhysNorth : 0) |
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_START) ? kPhysStart : 0) |
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kPhysRb : 0);
+}
+
+void startPulse(u16 first, u16 second, const char* what) {
+    s_pulse = {0, first, second};
+    logf("input", "%s (the game's %s)", what, second == PAD_BUTTON_A ? "Start + A" : "Start + B");
+}
+
+// port 1's buttons in the MGS2 layout (st: after the hotkeys' mute; muted: leave it)
+void mgs2Layout(PADStatus& p, bool muted) {
+    if (s_layoutTestAt >= 0 && s_physValid && p.err != PAD_ERR_NONE) {  // (the test's scripted pad)
+        p = PADStatus{};
+        p.err = PAD_ERR_NONE;
+    }
+    if (settings::get().buttonLayout != 0 || !s_physValid || p.err != PAD_ERR_NONE || muted) return;
+    const bool play = gameInPlay() && gfx::frameHadWorld();
+    u16 b = p.button & ~u16(PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_X | PAD_BUTTON_Y | PAD_BUTTON_START | PAD_TRIGGER_Z);
+    if (s_phys & kPhysSouth) b |= play ? PAD_BUTTON_X : PAD_BUTTON_A;
+    if (s_phys & kPhysEast) b |= PAD_BUTTON_B;
+    if (s_phys & kPhysWest) b |= play ? PAD_BUTTON_A : PAD_BUTTON_X;
+    if (s_phys & kPhysNorth) b |= PAD_BUTTON_Y;
+    if (s_phys & kPhysRb) b |= PAD_TRIGGER_Z;
+    static bool startWas = false;
+    const bool start = s_phys & kPhysStart;
+    if (play) {
+        if (start && !startWas) startPulse(PAD_BUTTON_START, PAD_BUTTON_B, "Menu: pause");
+    } else if (start) {
+        b |= PAD_BUTTON_START;
+    }
+    startWas = start;
+    p.button = b;
+}
+
+void applyPulse(PADStatus& p) {
+    if (s_pulse.frame < 0) return;
+    if (p.err == PAD_ERR_NONE) {
+        p.button |= s_pulse.first;
+        if (s_pulse.frame >= 3 && s_pulse.frame < 10) p.button |= s_pulse.second;
+    }
+    if (++s_pulse.frame >= 12) s_pulse.frame = -1;
+}
+
+}  // namespace
+
+void codecPress() {
+    if (s_pulse.frame < 0) startPulse(PAD_BUTTON_START, PAD_BUTTON_A, "View: codec");
+}
+
 void poll() {
     if (!s_ready) return;
     s_vblank++;
@@ -725,6 +838,7 @@ void poll() {
         logPort1();
         setUpControllers();
         PADRead(st);
+        readPhysical();
         if (s_curveTriggers[0] && st[0].err == PAD_ERR_NONE) {  // (the test's log: after the curve)
             PADStatus p1 = st[0];
             curveTrigger(p1.triggerRight, p1.button & PAD_TRIGGER_R);
@@ -744,11 +858,21 @@ void poll() {
         gyro::apply(st[0], false);
     }
     // a hotkey's modifier (Back) is down, or a hotkey just fired: its buttons are not the game's
-    if (hotkeys::muteGame())
+    const bool muted = hotkeys::muteGame();
+    if (muted)
         for (auto& e : st) {
             e.button = 0;
             e.triggerLeft = e.triggerRight = 0;
         }
+    if (s_pads) mgs2Layout(st[0], muted);
+    const bool pulsing = s_pulse.frame >= 3 && s_pulse.frame < 10;
+    applyPulse(st[0]);
+    if (s_layoutTestLog >= 0 || (s_layoutTestAt >= 0 && pulsing && s_pulse.frame == 6)) {
+        logf("input", "layout test: %s -> the game's buttons %04X (in play %d, the 3D scene %d)",
+             s_layoutTestLog >= 0 ? kLayoutTestNames[s_layoutTestLog] : "pulse", st[0].button, int(gameInPlay()),
+             int(gfx::frameHadWorld()));
+        s_layoutTestLog = -1;
+    }
     gfx::touchApply(&st[0]);  // on-screen touch controls (Android), with or without a controller
     u32 scripted = 0;
     // script times count 59.94 Hz retraces, whatever the retrace rate (settings fps; it also

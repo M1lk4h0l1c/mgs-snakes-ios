@@ -1,0 +1,78 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -20,6 +20,8 @@
+ #include <array>
+ #include <atomic>
+ #include <bit>
++#include <chrono>
++#include <cstdlib>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstring>
+@@ -613,6 +615,58 @@
+   return 0;
+ }
+ 
++// R2_2D_LOG=<seconds>: every orthographic draw of one frame after that many seconds (counted from
++// the first draw), with its extent in NDC of the 4:3 frame, primitive, vertex count, blend and first
++// texture: how a 2D screen is laid out, for the widescreen layout rules here.
++void log_2d_draw(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, u8 prim) noexcept {
++  static const double at = [] {
++    const char* e = std::getenv("R2_2D_LOG");
++    return e ? std::atof(e) : -1.0;
++  }();
++  const auto& s = g_gxState;
++  if (at < 0.0 || s.projType != GX_ORTHOGRAPHIC) {
++    return;
++  }
++  static const auto start = std::chrono::steady_clock::now();
++  static u32 frame = UINT32_MAX;
++  if (frame == UINT32_MAX) {
++    if (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < at) {
++      return;
++    }
++    frame = s.dispCopyCount;
++    Log.info("2D log: the frame after display copy {}", frame);
++  }
++  if (s.dispCopyCount != frame) {
++    return;
++  }
++  const PosLayout layout = pos_layout(fmt);
++  float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
++  for (u32 i = 0; i < vtxCount; ++i) {
++    Vec4<float> mv;
++    if (!vertex_mv_pos(layout, verts + i * vtxSize, mv)) {
++      return;
++    }
++    const float w = s.proj.m3[0] * mv[0] + s.proj.m3[1] * mv[1] + s.proj.m3[2] * mv[2] + s.proj.m3[3];
++    const float x = s.proj.m0[0] * mv[0] + s.proj.m0[1] * mv[1] + s.proj.m0[2] * mv[2] + s.proj.m0[3];
++    const float y = s.proj.m1[0] * mv[0] + s.proj.m1[1] * mv[1] + s.proj.m1[2] * mv[2] + s.proj.m1[3];
++    minX = std::min(minX, w != 0.f ? x / w : x);
++    maxX = std::max(maxX, w != 0.f ? x / w : x);
++    minY = std::min(minY, w != 0.f ? y / w : y);
++    maxY = std::max(maxY, w != 0.f ? y / w : y);
++  }
++  u32 tw = 0, th = 0;
++  const void* tex = nullptr;
++  if (s.numTevStages > 0 && static_cast<u32>(s.tevStages[0].texMapId) < GX_MAX_TEXMAP) {
++    const auto& obj = s.loadedTextures[static_cast<u32>(s.tevStages[0].texMapId)];
++    tw = obj.width();
++    th = obj.height();
++    tex = obj.data;
++  }
++  Log.info("2D prim {:02X} n {} x {:.3f}..{:.3f} y {:.3f}..{:.3f} blend {} {}/{} tex {}x{} {}", prim, vtxCount, minX,
++           maxX, minY, maxY, static_cast<int>(s.blendMode), static_cast<int>(s.blendFacSrc),
++           static_cast<int>(s.blendFacDst), tw, th, tex);
++}
++
+ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim, float k,
+                       float v) noexcept {
+   if (g_gxState.screenSpace2D) {
+@@ -1318,6 +1372,7 @@
+   }
+ 
+   const u8* verts = reader.data() + reader.offset();
++  log_2d_draw(fmt, verts, vtxCount, vtxSize, static_cast<u8>(prim));
+   // A draw with nothing changed since the previous one (glyphs of a text, pieces of an element)
+   // keeps its widescreen scales: no per-draw work, and an element moves as one.
+   // (Screen-position sprites each have their own center, draws filling the screen their own

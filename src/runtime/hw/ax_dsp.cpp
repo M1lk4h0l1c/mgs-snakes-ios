@@ -339,12 +339,68 @@ void writeLRS(u32 addr, s32 (*src)[kN]) {
     watchHost(addr, 3 * kN * 4, "DSP aux upload");
 }
 
+// R2_AX_STEPS=1: how far each part of the mix (left channel) steps across the 5 ms frame edge - its
+// first sample against its last one the frame before - next to how much it moves between samples
+// inside frames, logged once a second: which part clicks at the frame edges.
+constexpr int kParts = 5;
+const char* const kPartNames[kParts] = {"depop", "S fold", "voices", "aux returns", "output"};
+struct PartSteps {
+    s32 last = 0;
+    double edge = 0, inner = 0;
+};
+PartSteps s_parts[kParts];
+s32 s_partNow[kParts][kN];
+int partOf(u16 cmd) {
+    switch (cmd) {
+    case 0: return 0;
+    case 7: case 17: return 1;
+    case 2: case 3: return 2;
+    case 4: case 5: case 16: case 19: return 3;
+    default: return -1;
+    }
+}
+void stepsFrameDone() {
+    static u32 frames = 0;
+    for (int k = 0; k < kParts; k++) {
+        const s32* c = k == kParts - 1 ? s_main[L] : s_partNow[k];
+        PartSteps& ps = s_parts[k];
+        ps.edge += std::abs(double(c[0]) - ps.last);
+        double in = 0;
+        for (int i = 1; i < kN; i++) in += std::abs(double(c[i]) - c[i - 1]);
+        ps.inner += in / (kN - 1);
+        ps.last = c[kN - 1];
+    }
+    if (++frames % 200) return;
+    std::string s;
+    for (int k = 0; k < kParts; k++) {
+        char b[64];
+        snprintf(b, sizeof b, "%s%s %.0f/%.0f", k ? ", " : "", kPartNames[k], s_parts[k].edge / 200, s_parts[k].inner / 200);
+        s += b;
+        s_parts[k].edge = s_parts[k].inner = 0;
+    }
+    logf("ax", "frame-edge step / step inside frames (left, mean): %s", s.c_str());
+}
+
 void runList(u32 addr) {
     s_lists++;
+    static const bool steps = envFlag("R2_AX_STEPS");
+    if (steps) memset(s_partNow, 0, sizeof s_partNow);
+    s32 before[kN];
     for (int guard = 0; guard < 4096; guard++) {
         const u8* p = mem(addr, 32);
         if (!p) return;
         const u16 cmd = be16(p);
+        const int part = steps ? partOf(cmd) : -1;
+        if (part >= 0) memcpy(before, s_main[L], sizeof before);
+        if (steps && cmd == 15) stepsFrameDone();
+        struct PartDone {  // after the command: what it added to the left bus
+            int part;
+            const s32* before;
+            ~PartDone() {
+                if (part >= 0)
+                    for (int i = 0; i < kN; i++) s_partNow[part][i] += s_main[L][i] - (part == 0 ? 0 : before[i]);
+            }
+        } partDone{part, before};
         auto arg = [&](int i) { return be16(p + 2 + 2 * i); };
         auto arg32 = [&](int i) { return u32(arg(i)) << 16 | arg(i + 1); };
         if (s_log && s_lists < 4) logf("ax", "cmd %u at %08X", cmd, addr);

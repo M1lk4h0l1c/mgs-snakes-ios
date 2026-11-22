@@ -1055,7 +1055,7 @@ int main(int argc, char** argv) {
     }
     mods::codesInit();  // cheat codes (codes.ini), applied every retrace
     rt::update::init();  // a newer release on GitHub? (setting check_updates; a worker thread)
-    viSetRate(settings::get().fps);
+    viSetRate(settings::appliedFps(settings::get().fps));
     profilerStart();
     diagStart();  // stall reports and perf lines in the log (profiler.cpp)
     s_t0Tb = tbNow();

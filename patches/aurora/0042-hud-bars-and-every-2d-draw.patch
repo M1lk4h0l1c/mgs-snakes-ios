@@ -1,0 +1,37 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -709,6 +709,20 @@
+     anchored_frame();
+     const ProjScale toRight{1.f / k, 1.f / v, 1.f, 1.f - 1.f / k};
+     const ProjScale toLeft{1.f / k, 1.f / v, 1.f, 1.f / k - 1.f};
++    // A bar reaching the 4:3 frame's edge on one side (half of a frame's top or bottom bar: The
++    // Twin Snakes' intro scanner): its outer end goes to the screen's edge, its inner end stays
++    // where the 4:3 layout puts it, so the bar joins what moved to the edge with what stayed in
++    // the middle. (x' = s x + t: [a, b] -> [-1, b / k], or [a / k, 1] at the right.)
++    if (maxX - minX > 0.2f && maxX - minX < 1.9f) {
++      if (minX <= -0.95f && maxX < 0.95f) {
++        const float s = (maxX / k + 1.f) / (maxX - minX);
++        return {s, 1.f / v, 1.f, -1.f - s * minX};
++      }
++      if (maxX >= 0.95f && minX > -0.95f) {
++        const float s = (1.f - minX / k) / (maxX - minX);
++        return {s, 1.f / v, 1.f, 1.f - s * maxX};
++      }
++    }
+     if (const int side = scissor_side(); side != 0) {
+       float x0, x1, y0, y1;
+       scissor_ndc(x0, x1, y0, y1);
+@@ -1379,8 +1393,12 @@
+   // extent: always.)
+   // (A new scissor counts as a change: it can decide where a HUD piece goes, and its rect follows
+   // the draw's scales.)
++  // With HUD anchoring on, every 2D draw decides for itself: a full-width bar after a small piece
++  // kept the piece's 4:3 scales (the intro scanner's frame bars), a side piece after a centered one
++  // stayed in the middle.
+   const bool unchanged = g_gxState.dirty == 0 && fmt == sDrawCache.lastDrawFmt && !g_gxState.fillScreen &&
+-                         !g_gxState.scissorChanged && !is_screen_sprite(static_cast<GXPrimitive>(prim), vtxCount);
++                         !g_gxState.scissorChanged && !is_screen_sprite(static_cast<GXPrimitive>(prim), vtxCount) &&
++                         !(g_gxState.hudAnchoring && g_gxState.projType == GX_ORTHOGRAPHIC);
+   if (!unchanged) {
+     g_gxState.scissorChanged = false;
+     auto ps = widescreen_scale(fmt, verts, vtxCount, vtxSize, static_cast<GXPrimitive>(prim));

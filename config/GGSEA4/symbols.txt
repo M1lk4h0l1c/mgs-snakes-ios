@@ -53,3 +53,16 @@
 7F493638 StageSlotTable          # two pointers (module data, ADDR32 relocations): StageSlotA, StageSlotB
 805A18F8 StageSlotA              # a stage record: its area name at +0x30 ("area01a" at the dock)
 805A345C StageSlotB              # the other one (current / next not known yet)
+# Cameras (the module): every 3D view's projection comes from MakeProjection, at exactly 4:3
+7F3BF15C ViewSetup               # at stage load: the view objects' matrices (MakeProjection, 7F114E64, 7F1146A0)
+7F114BA0 MakeProjection          # (out r3, zoom f1, x scale f2, y scale f3, offsets f4 f5, depth f6 f7, f8 + stack): zoom x projection
+7F3AA360 RenderView              # (view object r3): its 4 matrices (+0x00 .. +0xC0 = projection) to the renderer 0x805ACC24 +0xB80.., GXSetProjection
+800468B8 GXSetProjection         # (mtx r3, type r4: 0 perspective, 1 orthographic): XF 0x1020-0x1026
+8004695C GXSetProjectionv        # the vector form: XF 0x1020-0x1026
+80046C74 GXSetViewport           # XF 0x101A-0x101F
+80025B84 MTX44Transpose          # (src r3, dst r4), paired singles
+
+# The frame snapshot (the codec's background: the scene as the call came in)
+8004CB44 XfbToTexture            # (xfb r3, texture r4): the XFB's YUYV to an RGB565 texture on the CPU (YUV->RGB 8004CA28)
+8020BD50 XfbRenderModePtr        # (data) the render mode it reads: fbWidth +4, efbHeight +6, xfbHeight +8
+8020E568 XfbToTextureBlack       # (data) nonzero: it fills the texture black instead
