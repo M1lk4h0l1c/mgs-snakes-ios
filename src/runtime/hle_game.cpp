@@ -101,10 +101,105 @@ std::string gameStateText() {
 bool s_inPlay = false;
 bool gameInPlay() { return s_inPlay; }
 
-// Every retrace (hw.cpp onVi): a [state] line whenever the area changes.
+// --- cheats -----------------------------------------------------------------------------------
+// The game keeps Snake's state in one status record (the area's name at +0x30 - StageSlotA - and
+// what the LIFE bar and the O2 gauge show: life +0x11E with its most at +0x120, O2 +0x122 with its
+// most at +0x124), and the module's bss points at its arrays per weapon (ammo, and the most each can
+// hold; -1: a weapon Snake does not have) and per item. The cheats write the game's own maximums
+// back every retrace in play: a hit or a breath underwater takes some, the next retrace fills it
+// again. Life is only filled while Snake is alive (0 is the game's death: left alone). Damage is
+// taken from Snake's actor (SnakeActorPtr: life +0x5B2, the record shows a copy), so that is filled
+// too; so is its grip time (+0x158, counting down while he hangs) and the magazine in hand.
+// Dolphin's code list for this game (GGSEA4.ini) names the same places. The stealth suit and the
+// bandana (the game's rewards for finishing it) are items 8 and 32: given while the cheat is on.
+constexpr u32 kLife = 0x11E, kLifeMax = 0x120, kO2 = 0x122, kO2Max = 0x124, kAmmoInRecord = 0x2D4;
+constexpr u32 kActorLife = 0x5B2, kActorGrip = 0x158;
+constexpr int kWeapons = 22;  // weapon slots: M9 1, SOCOM 3, ... FAMAS 18, PSG1-T 19, book 21
+constexpr int kItemStealth = 8, kItemBandana = 32;
+
+inline s16 rd16s(u32 a) { return s16(rd16(a)); }
+
+void cheatsTick() {
+    const settings::Settings& s = settings::get();
+    if (!s_inPlay ||
+        !(s.invincible || s.infiniteAmmo || s.infiniteO2 || s.infiniteGrip || s.noReload || s.stealthSuit || s.bandana))
+        return;
+    static const u32 ammoPtr = gameSym("WeaponAmmoPtr"), ammoMaxPtr = gameSym("WeaponAmmoMaxPtr");
+    if (!ammoPtr || !ammoMaxPtr) return;
+    const u32 ammo = rd32(ammoPtr), ammoMax = rd32(ammoMaxPtr);
+    // (only while the record is where the game keeps it: MEM1, the bss)
+    if (!isMem1(ammo) || !isMem1(ammoMax) || ammo < 0x80000000u + kAmmoInRecord) return;
+    const u32 rec = ammo - kAmmoInRecord;
+    static bool told = false;
+    if (!told) {
+        told = true;
+        logf("cheat", "status record %08X: life %d/%d, O2 %d/%d", rec, rd16s(rec + kLife), rd16s(rec + kLifeMax),
+             rd16s(rec + kO2), rd16s(rec + kO2Max));
+    }
+    static const u32 actorPtr = gameSym("SnakeActorPtr");
+    const u32 actor = actorPtr ? rd32(actorPtr) : 0;
+    const bool actorOk = isMem1(actor) && isMem1(actor + 0x600);
+    // R2_CHEAT_LOG=1: life (record, actor), O2, grip and the magazine whenever one changes, before
+    // the cheats write (what the game did since the last retrace)
+    if (static const bool log = envFlag("R2_CHEAT_LOG"); log) {
+        static s16 last[5] = {};
+        static const u32 rounds = gameSym("MagazineRounds");
+        const s16 now[5] = {rd16s(rec + kLife), actorOk ? rd16s(actor + kActorLife) : s16(-999), rd16s(rec + kO2),
+                            actorOk ? rd16s(actor + kActorGrip) : s16(-999), rounds ? rd16s(rounds) : s16(-999)};
+        if (memcmp(now, last, sizeof now)) {
+            memcpy(last, now, sizeof now);
+            logf("cheat", "life %d (actor %d) of %d, O2 %d, grip %d, magazine %d", now[0], now[1], rd16s(rec + kLifeMax),
+                 now[2], now[3], now[4]);
+        }
+    }
+    if (s.invincible) {
+        const s16 life = rd16s(rec + kLife), most = rd16s(rec + kLifeMax);
+        if (life > 0 && most > 0 && life < most) wr16(rec + kLife, u16(most));
+        if (actorOk && most > 0) {
+            const s16 a = rd16s(actor + kActorLife);
+            if (a > 0 && a < most) wr16(actor + kActorLife, u16(most));
+        }
+    }
+    if (s.infiniteO2) {
+        const s16 o2 = rd16s(rec + kO2), most = rd16s(rec + kO2Max);
+        if (o2 >= 0 && most > 0 && o2 < most) wr16(rec + kO2, u16(most));
+    }
+    if (s.infiniteAmmo)
+        for (int w = 0; w < kWeapons; w++) {
+            const s16 have = rd16s(ammo + 2 * w), most = rd16s(ammoMax + 2 * w);
+            if (have >= 0 && most >= 2 && have < most) wr16(ammo + 2 * w, u16(most));
+        }
+    // Grip: the time left while hanging counts down from the grip level's (1800, 3600 or 5400
+    // retraces); it is held where it was when it starts to fall.
+    if (s.infiniteGrip && actorOk) {
+        static u32 lastActor = 0;
+        static s16 held = 0;
+        const s16 g = rd16s(actor + kActorGrip);
+        if (actor != lastActor || g <= 0 || g > 5400) held = 0;
+        lastActor = actor;
+        if (g > 0 && g <= 5400) {
+            if (held > g) wr16(actor + kActorGrip, u16(held));
+            else held = g;
+        }
+    }
+    if (s.noReload) {
+        static const u32 size = gameSym("MagazineSize"), rounds = gameSym("MagazineRounds");
+        const s16 n = size ? rd16s(size) : 0, left = rounds ? rd16s(rounds) : 0;
+        if (n > 0 && n <= 200 && left >= 0 && left < n) wr16(rounds, u16(n));
+    }
+    static const u32 itemsPtr = gameSym("ItemCountPtr");
+    const u32 items = itemsPtr ? rd32(itemsPtr) : 0;
+    if (isMem1(items) && items == rec + 0x364) {  // (the item array right after the weapons')
+        if (s.stealthSuit && rd16s(items + 2 * kItemStealth) < 1) wr16(items + 2 * kItemStealth, 1);
+        if (s.bandana && rd16s(items + 2 * kItemBandana) < 1) wr16(items + 2 * kItemBandana, 1);
+    }
+}
+
+// Every retrace (hw.cpp onVi): the cheats, and a [state] line whenever the area changes.
 void gameStateTick() {
     static std::string last;
     static u32 n = 0;
+    cheatsTick();
     if (++n % 15) return;  // (four times a second is enough)
     // Widescreen HUD at the screen edges (the setting): in play and in cutscenes. Aurora moves 2D
     // pieces that sit clearly at one side of the 4:3 frame (the life bar, the radar; the intro's
@@ -170,6 +265,18 @@ void hle_XfbToTexture(Ctx& c) {
     const u32 w = rmode ? rd16(rmode + 4) : 0, h = rmode ? rd16(rmode + 6) : 0;
     const bool black = rd32(gameSym("XfbToTextureBlack")) != 0;  // (it fills the texture black: as it is)
     if (black || !w || !h || w > 1024 || h > 1024 || !gfx::snapshotFrameToTexture(c.r[4], w, h)) orig(c);
+}
+
+// DVDChangeDiskAsync(command block r3, disc ID r4, callback r5): the SDK's disc change. The game
+// asks for disc 2 this way near the middle of the story (and for disc 1 when a save from it is
+// loaded on disc 2); the ID's byte 6 is the disc number it wants. The drive model (hw.cpp) then
+// changes the disc by itself: the player never swaps anything.
+void hle_DVDChangeDiskAsync(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("DVDChangeDiskAsync"));
+    if (!orig) fatal("hle_DVDChangeDiskAsync: DVDChangeDiskAsync is not hooked at its symbols.txt address");
+    const u32 id = c.r[4];
+    if (id) diWantDisc(int(rd8(id + 6)));  // (before the request: its first command stops the motor)
+    orig(c);
 }
 
 // Rogue Leader's passcode unlocks have no counterpart here: the menu lists none (state -1).

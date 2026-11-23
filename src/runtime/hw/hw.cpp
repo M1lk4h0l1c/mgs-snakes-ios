@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <atomic>
 #include <ctime>
 #include <mutex>
 #include <set>
@@ -164,6 +165,9 @@ void aiTraceEvent(char kind, u32 v) {
 
 namespace {
 
+std::atomic<bool> s_discChosen{false};  // disc 2 chosen in the menu while the game waits (diDiscChosen)
+void startDiscChange();                 // (the DI, below)
+
 void viUpdateIrq() {
     bool any = false;
     for (int n = 0; n < 4; n++) {
@@ -190,6 +194,7 @@ void onVi() {
     cardFlushAll();
     mods::codesFrame();  // Gecko / Action Replay codes and patches, like Dolphin once per field
     gameStateTick();     // [state] lines (hle_game.cpp)
+    if (s_discChosen.exchange(false)) startDiscChange();  // (disc 2 chosen in the menu meanwhile)
     ra::frame();         // RetroAchievements: server replies, then this frame's checks (Dolphin: once per field too)
     viFrameHook();
     // The timer fires a little late every time (and the guest may be busy for a moment): counting
@@ -267,6 +272,7 @@ void viWrite(u32 off, u16 v) {
 u32 di[0x10] = {};
 enum { DISR = 0, DICVR, DICMD0, DICMD1, DICMD2, DIMAR, DILEN, DICR, DIIMM, DICFG };
 u32 s_diPendingErr = 0;
+const bool s_dvdLog = envFlag("R2_DVD_LOG");
 
 void diUpdateIrq() {
     const u32 sr = di[DISR];
@@ -315,9 +321,10 @@ void diStart() {
             latencyTb += u64(double(s_diOp.len) * double(kTbClock) / (mbps * 1024.0 * 1024.0));
             latencyTb = u64(double(latencyTb) / s_dvdBoost);
         }
-        if (static const bool dvdLog = envFlag("R2_DVD_LOG"); dvdLog) {
-            const u64 o = u64(s_diOp.off) << 2;
-            logf("dvd", "read %08llX len %X -> %08X  %s", (unsigned long long)o, s_diOp.len, s_diOp.mar, discFileAt(o).c_str());
+        if (s_dvdLog) {
+            const u64 o = (cmd0 & 0xC0) == 0x40 ? 0 : u64(s_diOp.off) << 2;
+            logf("dvd", "read %08llX len %X -> %08X  %s%s", (unsigned long long)o, s_diOp.len, s_diOp.mar,
+                 (cmd0 & 0xC0) == 0x40 ? "(disc ID) " : "", discFileAt(o).c_str());
         }
         break;
     case 0xAB: break;  // seek
@@ -336,7 +343,67 @@ void diStart() {
     case 0xE3: break;  // stop motor
     default: logf("dvd", "unknown command %08X %08X %08X", cmd0, di[DICMD1], di[DICMD2]); break;
     }
+    if (s_dvdLog && cmd != 0xA8) logf("dvd", "command %08X %08X %08X", cmd0, di[DICMD1], di[DICMD2]);
     schedule(EV_DI, tbNow() + latencyTb);
+}
+
+// --- the disc change -----------------------------------------------------------------------
+// The game asks for the other disc through the SDK's DVDChangeDiskAsync (hle_game.cpp passes the
+// disc number it asked for to diWantDisc): the library stops the drive's motor and waits for the
+// lid to open and close, then reads the disc ID and, when it is the disc asked for, that disc's
+// FST. On the console the player swaps discs then. Here the lid opens by itself a moment after the
+// request, the other image goes in (main.cpp found it next to disc 1) and the lid closes again: the
+// game goes on as if the player had been quick. Asked for the disc already in, the lid still opens
+// and closes (the library waits for that either way).
+int s_diWant = -1;     // the disc the game asked for (0 = disc 1), -1 none
+int s_coverStep = 0;   // 1: the lid opens next, 2: it closes next
+bool s_missingTold = false;
+
+void diCoverIrq() {
+    if (di[DICVR] & 0x02) di[DICVR] |= 0x04;  // CVRINT (only while the library waits for one)
+    diUpdateIrq();
+}
+
+void startDiscChange() {
+    if (s_coverStep || s_diWant < 0) return;
+    if (s_diWant != discNumber() && discPath(s_diWant).empty()) {
+        if (!s_missingTold) {
+            s_missingTold = true;
+            logf("disc", "the game asks for disc %d, which was not found: choose it on the disc page "
+                 "(F1, DISPLAY, Game discs)", s_diWant + 1);
+        }
+        gfx::toast("DISC " + std::to_string(s_diWant + 1) + " NOT FOUND: CHOOSE IT IN THE MENU (F1, GAME DISCS)");
+        return;
+    }
+    s_coverStep = 1;
+    schedule(EV_DICOVER, tbNow() + kTbClock / 4);  // (0.25 s: the motor has stopped)
+}
+
+void onDiCover() {
+    if (s_coverStep == 1) {  // the lid opens; the disc asked for goes in
+        di[DICVR] |= 0x01;
+        diCoverIrq();
+        const int want = s_diWant;
+        if (want != discNumber()) {
+            if (discInsert(want)) logf("disc", "disc %d in the drive: %s", want + 1, discPath(want).c_str());
+            else logf("disc", "error: cannot open disc %d's image %s", want + 1, discPath(want).c_str());
+        }
+        s_coverStep = 2;
+        schedule(EV_DICOVER, tbNow() + kTbClock / 2);
+    } else if (s_coverStep == 2) {  // and closes: the library reads the disc ID next
+        di[DICVR] &= ~0x01u;
+        diCoverIrq();
+        s_coverStep = 0;
+        s_diWant = -1;
+    }
+}
+
+void wantDisc(int number) {
+    logf("disc", "the game asks for disc %d (disc %d in the drive)", number + 1, discNumber() + 1);
+    if (number < 0 || number > 1) return;
+    s_diWant = number;
+    s_missingTold = false;
+    startDiscChange();
 }
 
 u32 diRead(u32 off) { return di[(off & 0x3F) / 4]; }
@@ -351,6 +418,7 @@ void diWrite(u32 off, u32 v) {
         break;
     }
     case DICVR: {
+        if (s_dvdLog) logf("dvd", "cover register written %X (was %X)", v, di[DICVR]);
         di[DICVR] = (di[DICVR] & ~0x02u) | (v & 0x02);
         if (v & 0x04) di[DICVR] &= ~0x04u;
         diUpdateIrq();
@@ -656,6 +724,11 @@ void cardInit(int slot, const std::string& path) {
 }
 
 }  // namespace (reopened below)
+
+// the disc change (runtime.h; above, next to the DI). The menu's choice is taken on the guest's
+// thread at the next retrace (onVi), where the drive's events run.
+void diWantDisc(int number) { wantDisc(number); }
+void diDiscChosen() { s_discChosen = true; }
 
 // --- card images for the save importer (runtime.h) ----------------------------------------
 std::string cardImagePath(int slot) {
@@ -1344,6 +1417,7 @@ void hwInit() {
     s_pad[0].connected = true;
     g_eventHandlers[EV_VI] = onVi;
     g_eventHandlers[EV_DI] = onDi;
+    g_eventHandlers[EV_DICOVER] = onDiCover;
     g_eventHandlers[EV_AI] = onAi;
     g_eventHandlers[EV_ARAM] = onAram;
     g_eventHandlers[EV_SI] = siPollAll;
@@ -1471,6 +1545,10 @@ void hwSaveState(state::Writer& w) {
     w.pod(di);
     w.pod(s_diPendingErr);
     w.pod(s_diOp);
+    const int discNow = discNumber();
+    w.pod(discNow);
+    w.pod(s_diWant);
+    w.pod(s_coverStep);
     w.pod(si);
     w.pod(exi);
     w.pod(s_sram);
@@ -1517,6 +1595,14 @@ void hwLoadState(state::Reader& r) {
     r.pod(di);
     r.pod(s_diPendingErr);
     r.pod(s_diOp);
+    int discNow = 0;
+    r.pod(discNow);
+    r.pod(s_diWant);
+    r.pod(s_coverStep);
+    if (discNow != discNumber() && !discInsert(discNow)) {  // (a state saved on the other disc)
+        logf("disc", "error: this state was saved with disc %d in the drive, and its image is not found", discNow + 1);
+        gfx::toast("DISC " + std::to_string(discNow + 1) + " NOT FOUND: THE GAME MAY STOP");
+    }
     r.pod(si);
     r.pod(exi);
     r.pod(s_sram);

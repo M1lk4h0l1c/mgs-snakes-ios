@@ -22,7 +22,8 @@
 //   2  (2: first voice) the voice list; 3 (0) follows it: process
 //   4  (4: up, down) aux A: L/R/S up to the effect (s32 at +0/+640/+1280), its return down into main
 //   5  (4: up, down) aux B, the same
-//   19 (12) / 16 (4) the Pro Logic II forms of 4 / 5 (AXSetMode 2): not handled yet, logged
+//   19 (12: six buffers) Pro Logic II aux A: L/R/S and a fourth channel up, four returns down
+//   16 (4: up, down) Pro Logic II rear: aux B L/R up, last frame's encoded into L (+) and R (-)
 //   18 (4) compressor (0x8000, 10, table address): not applied
 //   14 (4: S up, L/R out) OUTPUT
 //   15 END
@@ -67,6 +68,35 @@ enum : int {
 enum { L = 0, R = 1, S = 2 };
 s32 s_main[3][kN], s_auxA[3][kN], s_auxB[3][kN];
 s16 s_poly[128][4];
+
+// --- Pro Logic II (AXSetMode 2: the game's SOUND option) ---------------------------------------
+// What the game's list builder sends in this mode (0x8003297C, its buffer helpers 0x80032598..):
+// no S fold (7 / 17); a voice's front goes to main L/R and its rear to aux B L/R; aux A becomes a
+// four-channel effect send - its L/R/S block and aux B's S slot go up (19), and four separate
+// returns come down: front L, front R, rear L, rear R; then (16) aux B L/R - the rear - goes up and
+// comes down a frame later, rear left in phase into L and rear right inverted into R, for the
+// receiver's decoder (as Red Two's MusyX DSP, whose ucode is an AX derivative, does it).
+// The rear is also kept apart here so 5.1 / 7.1 output plays it on rear speakers (audio.cpp):
+// front = Lt - rear L, Rt + rear R; for 7.1 each voice's rear is split between side and back by how
+// far back it sits (its rear against its front volume).
+float s_auxBSide[2][kN], s_auxBBack[2][kN];  // this frame's voices on aux B L/R, split (7.1)
+struct RearUpload {
+    u32 addr = 0;
+    s32 data[2][kN];
+    float side[2][kN], back[2][kN];
+};
+RearUpload s_rearUploads[8];
+int s_rearUploadNext = 0;
+s32 s_outRear[2][kN];  // the rear encoded into this frame's L/R
+float s_outSide[2][kN], s_outBack[2][kN];
+bool s_listDpl2 = false, s_dpl2 = false;
+struct DiscreteBlock {  // an output block: its stereo and its discrete channels
+    u32 addr = 0;
+    u8 stereo[kN * 4];
+    s16 ch[kN][8];
+};
+DiscreteBlock s_blocks[8];
+int s_blockNext = 0;
 bool s_log = false;
 u64 s_lists = 0, s_voices = 0;
 u32 s_pendingSize = 0;
@@ -301,13 +331,23 @@ void processVoice(u32 pbAddr) {
         v.w[PB_VE_VOL] = u16(vol);
         last = smp[kSub - 1];
         const int base = ms * kSub;
+        // (Pro Logic II, 7.1) how far back the voice sits: its rear (aux B L/R) against its front
+        const float front = float(v.w[PB_VL]) + float(v.w[PB_VR]), rear = float(v.w[PB_VBL]) + float(v.w[PB_VBR]);
+        const float wBack = front + rear > 0.f ? std::clamp((rear - front) / (rear + front), 0.f, 1.f) : 0.f;
+        const float gBack = std::sqrt(wBack), gSide = std::sqrt(1.f - wBack);
         for (int b = 0; b < 9; b++) {
             s32 mv = v.w[bus[b].vol];
             const s32 md = s16(v.w[bus[b].delta]);
             if (mv == 0 && md == 0) continue;
             s32* d = bus[b].dst + base;
+            const int split = b == 6 ? 0 : b == 7 ? 1 : -1;  // aux B L/R
             for (int i = 0; i < kSub; i++) {
-                d[i] += s32((s64(smp[i]) * mv) >> 15);
+                const s32 x = s32((s64(smp[i]) * mv) >> 15);
+                d[i] += x;
+                if (split >= 0) {
+                    s_auxBSide[split][base + i] += float(x) * gSide;
+                    s_auxBBack[split][base + i] += float(x) * gBack;
+                }
                 mv = std::clamp(mv + md, 0, 0xFFFF);
             }
             v.w[bus[b].vol] = u16(mv);
@@ -383,6 +423,7 @@ void stepsFrameDone() {
 
 void runList(u32 addr) {
     s_lists++;
+    s_listDpl2 = false;
     static const bool steps = envFlag("R2_AX_STEPS");
     if (steps) memset(s_partNow, 0, sizeof s_partNow);
     s32 before[kN];
@@ -414,6 +455,11 @@ void runList(u32 addr) {
                 const s32 delta = spb ? s16(be16(spb + b * 6 + 4)) : 0;
                 for (int i = 0; i < kN; i++, start += delta) dst[b][i] = start;
             }
+            std::memset(s_auxBSide, 0, sizeof s_auxBSide);
+            std::memset(s_auxBBack, 0, sizeof s_auxBBack);
+            std::memset(s_outRear, 0, sizeof s_outRear);
+            std::memset(s_outSide, 0, sizeof s_outSide);
+            std::memset(s_outBack, 0, sizeof s_outBack);
             addr += 2 * 3;
             break;
         }
@@ -451,14 +497,60 @@ void runList(u32 addr) {
             addr += 2 * 5;
             break;
         }
-        case 19:    // Pro Logic II aux A / aux B (AXSetMode 2): not worked out yet
-        case 16: {
-            static bool warned = false;
-            if (!warned) {
-                warned = true;
-                logf("ax", "Pro Logic II mixing (AX mode 2) is not handled yet: effects are left out");
+        case 19: {  // Pro Logic II aux A: four channels up to the effect, four returns down
+            // up: aux A's L/R/S block, and its fourth channel (aux B S) in a slot of its own
+            writeLRS(arg32(0), s_auxA);
+            if (u8* q = mem(arg32(2), kN * 4)) {
+                for (int i = 0; i < kN; i++) put32(q + i * 4, s_auxB[S][i]);
+                watchHost(arg32(2), kN * 4, "DSP aux A rear upload");
             }
-            addr += 2 * (cmd == 19 ? 13 : 5);
+            // down: front L and R into main, rear L and R onto the rear (16 sends them on; 7.1: at
+            // the side, an effect's return has no position)
+            s32* into[4] = {s_main[L], s_main[R], s_auxB[L], s_auxB[R]};
+            for (int c = 0; c < 4; c++)
+                if (const u8* q = mem(arg32(4 + 2 * c), kN * 4))
+                    for (int i = 0; i < kN; i++) {
+                        const s32 x = be32s(q + i * 4);
+                        into[c][i] += x;
+                        if (c >= 2) s_auxBSide[c - 2][i] += float(x);
+                    }
+            addr += 2 * 13;
+            break;
+        }
+        case 16: {  // Pro Logic II: the rear (aux B L/R) up, and down a frame later encoded into L/R
+            const u32 up = arg32(0), down = arg32(2);
+            if (u8* q = mem(up, 2 * kN * 4)) {
+                for (int c = 0; c < 2; c++)
+                    for (int i = 0; i < kN; i++) put32(q + (c * kN + i) * 4, s_auxB[c][i]);
+                watchHost(up, 2 * kN * 4, "DSP rear upload");
+                RearUpload* slot = &s_rearUploads[s_rearUploadNext];
+                for (RearUpload& u : s_rearUploads)
+                    if (u.addr == up) slot = &u;
+                if (slot == &s_rearUploads[s_rearUploadNext]) s_rearUploadNext = (s_rearUploadNext + 1) % 8;
+                slot->addr = up;
+                std::memcpy(slot->data, s_auxB, sizeof slot->data);
+                std::memcpy(slot->side, s_auxBSide, sizeof slot->side);
+                std::memcpy(slot->back, s_auxBBack, sizeof slot->back);
+            }
+            if (const u8* q = mem(down, 2 * kN * 4)) {
+                const RearUpload* known = nullptr;
+                for (const RearUpload& u : s_rearUploads)
+                    if (u.addr == down) known = &u;
+                for (int c = 0; c < 2; c++)
+                    for (int i = 0; i < kN; i++) {
+                        const s32 x = be32s(q + (c * kN + i) * 4);
+                        s_main[c][i] += c == L ? x : -x;
+                        s_outRear[c][i] += x;
+                        if (known && known->data[c][i] == x) {  // (the 7.1 split went up with it)
+                            s_outSide[c][i] += known->side[c][i];
+                            s_outBack[c][i] += known->back[c][i];
+                        } else {
+                            s_outSide[c][i] += float(x);
+                        }
+                    }
+            }
+            s_listDpl2 = true;
+            addr += 2 * 5;
             break;
         }
         case 18:  // compressor: not applied
@@ -469,10 +561,43 @@ void runList(u32 addr) {
                 for (int i = 0; i < kN; i++) put32(surr + i * 4, s_main[S][i]);
             const u32 lr = arg32(2);
             if (u8* d = mem(lr, kN * 4)) {
+                DiscreteBlock& blk = s_blocks[s_blockNext];
+                s_blockNext = (s_blockNext + 1) % 8;
+                blk.addr = lr;
                 for (int i = 0; i < kN; i++) {
                     const s16 l = clamp16(s_main[L][i]), r = clamp16(s_main[R][i]);
                     d[i * 4 + 0] = u8(u16(l) >> 8); d[i * 4 + 1] = u8(l);
                     d[i * 4 + 2] = u8(u16(r) >> 8); d[i * 4 + 3] = u8(r);
+                    // discrete: the front without the rear encoded into it, the rear on its own
+                    const s32 rl = s_outRear[L][i], rr = s_outRear[R][i];
+                    s16* ch = blk.ch[i];
+                    ch[0] = clamp16(s64(s_main[L][i]) - rl);
+                    ch[1] = clamp16(s64(s_main[R][i]) + rr);
+                    ch[2] = clamp16(rl);  // 5.1: all of the rear
+                    ch[3] = clamp16(rr);
+                    ch[4] = clamp16(std::lround(s_outBack[L][i]));  // 7.1: back and side pairs
+                    ch[5] = clamp16(std::lround(s_outBack[R][i]));
+                    ch[6] = clamp16(std::lround(s_outSide[L][i]));
+                    ch[7] = clamp16(std::lround(s_outSide[R][i]));
+                }
+                std::memcpy(blk.stereo, d, sizeof blk.stereo);
+                // R2_SURROUND_LOG=1: levels every quarter second (Lt, Rt, the rear, the front without it)
+                static const bool slog = envFlag("R2_SURROUND_LOG");
+                if (slog) {
+                    static double e[6];
+                    static int frames = 0;
+                    for (int i = 0; i < kN; i++) {
+                        const double v[6] = {double(s_main[L][i]), double(s_main[R][i]), double(s_outRear[L][i]),
+                                             double(s_outRear[R][i]), double(blk.ch[i][0]), double(blk.ch[i][1])};
+                        for (int k = 0; k < 6; k++) e[k] += v[k] * v[k];
+                    }
+                    if (++frames == 50) {
+                        auto dbv = [](double x) { return x > 0 ? 10.0 * std::log10(x / (50.0 * kN) / (32768.0 * 32768.0)) : -120.0; };
+                        logf("ax", "surround: Lt %.1f Rt %.1f rearL %.1f rearR %.1f FL %.1f FR %.1f dB", dbv(e[0]), dbv(e[1]),
+                             dbv(e[2]), dbv(e[3]), dbv(e[4]), dbv(e[5]));
+                        frames = 0;
+                        std::memset(e, 0, sizeof e);
+                    }
                 }
             }
             watchHost(lr, kN * 4, "DSP output");
@@ -481,6 +606,12 @@ void runList(u32 addr) {
             break;
         }
         case 15:  // END
+            if (s_listDpl2 != s_dpl2) {
+                s_dpl2 = s_listDpl2;
+                logf("ax", "Pro Logic II mixing %s (the game's SOUND option): the rear %s", s_dpl2 ? "on" : "off",
+                     s_dpl2 ? "is encoded into the stereo, and played on rear speakers with 5.1 / 7.1 output"
+                            : "is gone");
+            }
             return;
         default: {
             static int warned = 0;
@@ -519,6 +650,13 @@ bool axDspMail(u32 mail, u32& reply) {
     }
     if (s_log) logf("ax", "mail %08X ignored", mail);
     return false;
+}
+
+const s16* axDiscreteBlock(const u8* stereo, u32 frames) {
+    if (frames != kN) return nullptr;
+    for (const DiscreteBlock& b : s_blocks)
+        if (b.addr && !std::memcmp(b.stereo, stereo, sizeof b.stereo)) return &b.ch[0][0];
+    return nullptr;
 }
 
 std::string axDspStats() {

@@ -44,9 +44,12 @@ struct Settings {
     bool launcher = true;
     // At start, ask GitHub whether a newer release is out (update.cpp); the menu offers it.
     bool checkUpdates = true;
-    // The game disc image chosen in the launcher (its disc page): used at every start unless
-    // --disc gives another; empty or unusable: found next to the program, else asked for.
+    // Disc 1's image chosen in the launcher (its disc page): used at every start unless --disc
+    // gives another; empty or unusable: found next to the program, else asked for.
     std::string discPath;
+    // Disc 2's image chosen on the launcher's disc page (any folder). Empty or unusable: the one next
+    // to disc 1, else one in the usual folders (main.cpp discFindSecondFor).
+    std::string disc2Path;
     // display
     bool fullscreen = false;
     Resolution resolution = Resolution::Window;
@@ -90,12 +93,14 @@ struct Settings {
     // Rate"): the hangar + Battle of Hoth load read ~50 MiB, ~16 s of it waiting on the drive.
     // Automated runs default to the drive's speed (their input scripts are timed for it).
     bool fastDisc = true;
-    // cheats
-    bool invincible = false;
-    bool infiniteLives = false;
-    bool infiniteAmmo = false;  // secondary weapons: torpedoes, bombs, missiles
-    bool perfectStats = false;  // mission results: 0:01, every enemy, 100%, nothing lost (hle_game.cpp)
-    bool allCraft = false;      // every craft a mission allows in its hangar (passcodes and medals; hle_game.cpp)
+    // cheats (hle_game.cpp cheatsTick: applied every retrace while in play)
+    bool invincible = false;    // Snake's life kept full
+    bool infiniteAmmo = false;  // every weapon Snake has kept at its most ammo
+    bool infiniteO2 = false;    // the O2 gauge kept full (underwater, gas)
+    bool infiniteGrip = false;  // hanging from a ledge: the grip time does not run down
+    bool noReload = false;      // the magazine in hand stays full
+    bool stealthSuit = false;   // the stealth suit given (the game's reward for finishing it)
+    bool bandana = false;       // the bandana given (likewise)
     // RetroAchievements (achievements.cpp): softcore only. The account's name and its login token
     // (from logging in with the password in the menu, or Dolphin's RetroAchievements.ini); the
     // password itself is never stored.

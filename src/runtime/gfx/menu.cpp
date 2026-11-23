@@ -977,6 +977,7 @@ bool confirmRow(const char* text, const char* caption, const char* again, bool& 
 
 // (the game disc's page and the browser come further down)
 bool discReady();
+bool discSecondFound();
 void discPageOpen();
 void pageDisc();
 bool discPageShown();
@@ -1126,10 +1127,12 @@ void pageDisplay(settings::Settings& s) {
             resetGame(true);
         }
     }
-    if (buttonRow("Game disc", discRowText().c_str(),
-                  s_launcher ? "Your Twin Snakes disc image: where it is, or choose another."
-                             : "Your Twin Snakes disc image: where it is, or choose another (from the next start).",
-                  discReady() ? kText : kAmber))
+    if (buttonRow("Game discs", discRowText().c_str(),
+                  s_launcher ? "Your Twin Snakes disc images, disc 1 and disc 2: where they are, or choose others. They "
+                               "can be in different folders."
+                             : "Your Twin Snakes disc images, disc 1 and disc 2: where they are, or choose others (disc 1 "
+                               "from the next start, disc 2 at once).",
+                  discReady() && discSecondFound() ? kText : kAmber))
         discPageOpen();
     if (toggleRow("Show launcher at start", s.launcher,
                   s_launcher ? "Off: from the next start Twin Snakes Recomp goes straight into the game. The launcher comes back "
@@ -1258,14 +1261,36 @@ void pageAudio(settings::Settings& s) {
 
 void infoRow(const char* text, const std::string& value, const char* help, ImU32 col);  // (below)
 
+// The game's own life, O2 and ammo kept at their most while in play (hle_game.cpp cheatsTick).
 void pageCheats(settings::Settings& s) {
-    (void)s;
     heading("CHEATS");
-    // The game's health, ammo and items are not identified yet: the cheats come with them.
-    infoRow("Cheats", "NOT YET",
-            "Infinite health, infinite ammo and unlocked items come once the port knows where the game keeps them. "
-            "Cheat codes in Dolphin's format work now (MODS page).",
-            kDim);
+    if (toggleRow("Infinite health", s.invincible,
+                  "Snake's life is filled again right after every hit. A fall or a scripted death still ends the "
+                  "game."))
+        s_changed = true;
+    if (toggleRow("Infinite ammo", s.infiniteAmmo,
+                  "Every weapon Snake has stays at the most ammo it can hold (reloading a magazine still takes "
+                  "its time)."))
+        s_changed = true;
+    if (toggleRow("Infinite O2", s.infiniteO2, "The O2 gauge stays full underwater and in gas."))
+        s_changed = true;
+    if (toggleRow("Infinite grip", s.infiniteGrip, "Hanging from a ledge or a railing, Snake's grip never runs out."))
+        s_changed = true;
+    if (toggleRow("No reload", s.noReload, "The magazine of the weapon in hand stays full."))
+        s_changed = true;
+    if (toggleRow("Stealth suit", s.stealthSuit,
+                  "Snake gets the stealth suit, the game's reward for finishing it: guards cannot see him while it is "
+                  "equipped. Turning this off leaves it with him (and in a save made meanwhile)."))
+        s_changed = true;
+    if (toggleRow("Bandana", s.bandana,
+                  "Snake gets the bandana, the game's other reward for finishing it: infinite ammo while it is "
+                  "equipped. Turning this off leaves it with him (and in a save made meanwhile)."))
+        s_changed = true;
+    ImGui::Dummy(ImVec2(0, 6.f * s_ui));
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(kDim));
+    ImGui::TextWrapped("Dolphin's codes for this game work too (MODS page: import them from Dolphin), except the "
+                       "ones that change the game's instructions, such as keeping the radar in alert mode.");
+    ImGui::PopStyleColor();
 }
 
 // --- achievements: RetroAchievements (achievements.cpp) ---------------------------------------
@@ -1519,11 +1544,13 @@ struct BrowseEntry {
     bool pack = false;  // named GGSEA4 / GGS, or holding such a folder
     // the disc browser's image files: The Twin Snakes (USA) or not, and what it is / why not
     bool file = false, ok = false;
+    int disc = -1;  // (ok: 0 disc 1, 1 disc 2)
     std::string help;
 };
-// what the browser picks: a texture pack folder (MODS) or the game disc image (DISPLAY's disc page)
+// what the browser picks: a texture pack folder (MODS) or a game disc image (DISPLAY's disc page)
 enum class BrowseMode { Textures, Disc };
 BrowseMode s_browseMode = BrowseMode::Textures;
+int s_browseDisc = 0;  // the disc browser: opened from disc 1's rows (0) or disc 2's (1)
 int s_browseSection = 0;                 // the page it is shown on (Mods / Display)
 bool s_browsing = false;
 std::string s_browseDir;                 // the folder shown
@@ -1610,8 +1637,8 @@ void browseOpen(const std::string& dir) {
             BrowseEntry e{name, path};
             e.file = true;
             std::string what;
-            const std::string problem = discProblem(path, &what);
-            e.ok = problem.empty();
+            const std::string problem = discProblem(path, &what, &e.disc);
+            e.ok = e.disc >= 0;  // (either disc: each is taken as the disc it is)
             e.help = e.ok ? what : problem;
             s_browseList.push_back(std::move(e));
             continue;
@@ -1624,10 +1651,11 @@ void browseOpen(const std::string& dir) {
         s_browseList.push_back({name, path, kind == mods::FolderKind::Pack || kind == mods::FolderKind::HoldsPack});
     }
     if (ec) s_browseError = "Cannot read this folder: " + ec.message();
-    // (disc images first: Twin Snakes before the rest)
+    // (disc images first: Twin Snakes before the rest, the disc looked for first)
     std::sort(s_browseList.begin(), s_browseList.end(), [](const BrowseEntry& a, const BrowseEntry& b) {
         if (a.file != b.file) return a.file;
         if (a.ok != b.ok) return a.ok;
+        if (a.ok && a.disc != b.disc) return a.disc == s_browseDisc;
         return SDL_strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
     });
     s_rowSel[s_browseSection] = 0;
@@ -1701,31 +1729,63 @@ void browseChoose(settings::Settings& s) {
     logf("menu", "texture folder chosen: %s (%zu textures)", s.texturesFolder.c_str(), n);
 }
 
-// --- the game disc (DISPLAY: the launcher's first page) ------------------------------------
-// The disc image the game boots from: --disc, else the one chosen here before (setting
-// disc_path), else one found next to the program or in the user folder (main.cpp). With none (or
-// one that is not Twin Snakes, USA, revision 0) the launcher opens on the disc page and the game
-// cannot start until one is chosen: a path typed or pasted, the system's file dialog, or the
-// browser (folders and disc images; it works with a controller and in the Steam Deck's Game
-// Mode, where no system dialog shows). In game a new choice applies from the next start.
-std::string s_discPath;     // the disc in use (the launcher: the one the game will start with)
+// --- the game discs (DISPLAY: the launcher's first page) -----------------------------------
+// The game starts from disc 1 and asks for disc 2 near the middle of the story, and the port
+// changes to disc 2 by itself then (hw.cpp diWantDisc). Disc 1: --disc, else the one chosen here
+// before (setting disc_path), else one found next to the program or in the user folder (main.cpp).
+// Disc 2: the one chosen here (setting disc2_path), else the image next to disc 1, else one in
+// those folders (discFindSecondFor). The two can be in different folders.
+// Without a usable disc 1 the launcher opens on the disc page and the game cannot start until one
+// is chosen; without disc 2 it opens there too (Start game on top: one press still starts). Each
+// disc has its rows: a path typed or pasted, the system's file dialog, or the browser (folders and
+// disc images; it works with a controller and in the Steam Deck's Game Mode, where no system
+// dialog shows). Either disc is taken as the disc it is, whichever rows picked it. In game a new
+// disc 1 applies from the next start, a new disc 2 at once.
+std::string s_discPath;     // disc 1 (the launcher: the one the game will start with)
 std::string s_discWhat;     // what it is (discProblem)
 std::string s_discProblem;  // why s_discPath cannot be used ("" if it can)
 std::string s_discNote;     // why the launcher asks (main.cpp: a chosen disc that went away, ...)
 std::string s_discError;    // the last choice that was refused, and why
-std::string s_discEdit;     // the path row's text
+std::string s_discInfo;     // what the last choice did when it was not the obvious ("that image is disc 2 ...")
+std::string s_discEdit;     // disc 1's path row
+std::string s_disc2Edit;    // disc 2's path row
 bool s_discPage = false;    // the disc page instead of DISPLAY's rows
-bool s_discChanged = false; // chosen in game: for the next start
+bool s_discChanged = false; // disc 1 chosen in game: for the next start
 int s_discReturnRow = 0;
 
 bool discReady() { return !s_discPath.empty() && s_discProblem.empty(); }
+
+// disc 2 as it stands, looked for again when disc 1 or the choice changes
+struct DiscSecond {
+    std::string key, path, what, note;  // note: why the one chosen before is not used
+};
+DiscSecond s_disc2;
+const DiscSecond& discSecond() {
+    const std::string key = s_discPath + "|" + settings::get().disc2Path;
+    if (s_disc2.key != key) {
+        s_disc2 = {key};
+        s_disc2.path = discFindSecondFor(s_discPath, &s_disc2.note);
+        if (!s_disc2.path.empty()) discProblem(s_disc2.path, &s_disc2.what);
+        s_disc2Edit = s_disc2.path;
+    }
+    return s_disc2;
+}
+bool discSecondFound() { return !discSecond().path.empty(); }
+
+// the folder of a disc's image ("" if none): where its dialog and browser start
+std::string discFolder(int slot) {
+    const std::string& p = slot ? discSecond().path : s_discPath;
+    return p.empty() || p.rfind("fd:", 0) == 0 ? std::string() : u8str(u8path(p).parent_path());
+}
 
 void discPageOpen() {
     if (s_discPage) return;
     s_discReturnRow = s_rowSel[Display];
     s_discPage = true;
     s_discError.clear();
+    s_discInfo.clear();
     s_discEdit = s_discPath;
+    s_disc2Edit = discSecond().path;
     s_rowSel[Display] = 0;
     s_scrollToSel = true;
     s_section = Display;
@@ -1738,52 +1798,100 @@ void discPageClose() {
     s_scrollToSel = true;
 }
 
-// a path the player chose: kept when it is the disc (and remembered for the next starts)
-bool discChoose(const std::string& path) {
-    std::string what;
-    std::string p = path;
+std::string trimPath(std::string p) {
     while (!p.empty() && (p.back() == ' ' || p.back() == '"')) p.pop_back();  // (a pasted "quoted path")
     while (!p.empty() && (p.front() == ' ' || p.front() == '"')) p.erase(p.begin());
-    const std::string problem = discProblem(p, &what);
-    if (!problem.empty()) {
-        s_discError = p + ": " + problem;
-        logf("menu", "disc refused: %s", s_discError.c_str());
-        return false;
-    }
-    s_discError.clear();
+    return p;
+}
+
+// disc 1 taken (checked): remembered for the next starts
+void discTakeFirst(const std::string& p, const std::string& what) {
     const bool changed = p != s_discPath;
     s_discPath = p;
     s_discWhat = what;
     s_discProblem.clear();
     s_discNote.clear();
-    s_discEdit = p;
     settings::get().discPath = p;
     settings::save();
     if (changed && !s_launcher) s_discChanged = true;
-    logf("menu", "disc chosen: %s (%s)", p.c_str(), what.c_str());
-    if (s_launcher) s_rowSel[Display] = 0;  // (Start game, at the top of the disc page)
-    return true;
+    logf("menu", "disc 1 chosen: %s (%s)", p.c_str(), what.c_str());
 }
 
-// the system's file dialog (SDL_ShowOpenFileDialog: Windows' own, a desktop portal on Linux):
-// its answer comes on another thread
+// disc 2 taken (checked): remembered, and put in at once when the game is waiting for it
+void discTakeSecond(const std::string& p) {
+    settings::get().disc2Path = p;
+    settings::save();
+    logf("menu", "disc 2 chosen: %s", p.c_str());
+    if (!s_launcher && discSetSecond(p)) diDiscChosen();
+}
+
+// An image the player pointed to on disc `slot`'s rows (0 = disc 1). Either disc of the set is
+// taken as the disc it is; disc 2 with no disc 1 yet also takes disc 1 when it is next to it.
+bool discPick(const std::string& path, int slot) {
+    const std::string p = trimPath(path);
+    std::string what;
+    int number = -1;
+    const std::string problem = discProblem(p, &what, &number);
+    s_discInfo.clear();
+    if (number < 0) {
+        s_discError = p + ": " + problem;
+        logf("menu", "disc %d refused: %s", slot + 1, s_discError.c_str());
+        return false;
+    }
+    s_discError.clear();
+    if (number == 0) {
+        discTakeFirst(p, what);
+    } else {
+        discTakeSecond(p);
+        if (!discReady())
+            if (const std::string first = discFindPartner(p, 0); !first.empty()) {
+                std::string w;
+                if (discProblem(first, &w).empty()) {
+                    discTakeFirst(first, w);
+                    s_discInfo = "Disc 1 was found next to it.";
+                }
+            }
+    }
+    if (number != slot)
+        s_discInfo = "That image is disc " + std::to_string(number + 1) + ", so it was taken as disc " +
+                     std::to_string(number + 1) + "." + (s_discInfo.empty() ? "" : " " + s_discInfo);
+    s_discEdit = s_discPath;
+    s_disc2Edit = discSecond().path;
+    if (s_launcher && discReady()) s_rowSel[Display] = 0;  // (Start game, at the top of the disc page)
+    return true;
+}
+bool discChoose(const std::string& path) { return discPick(path, 0); }
+
+// the system's file dialog (Windows' own, a desktop portal on Linux): its answer comes on another
+// thread
 std::mutex s_dialogMutex;
 bool s_dialogOpen = false, s_dialogDone = false, s_dialogFailed = false;
+int s_dialogDisc = 0;  // the disc whose rows opened it
 std::string s_dialogFile, s_dialogErrorText;
 
-void discDialogOpen() {
+void discDialogOpen(int slot) {
     if (s_dialogOpen) return;
     static const SDL_DialogFileFilter filters[] = {{"GameCube disc images (.iso, .gcm, .rvz, .wia)", "iso;gcm;rvz;wia"},
                                                    {"All files", "*"}};
-    std::string start;
-    if (!s_discPath.empty()) start = u8str(u8path(s_discPath).parent_path());
+    // (in that disc's folder, else the other disc's, else Downloads)
+    std::string start = discFolder(slot);
+    if (start.empty()) start = discFolder(1 - slot);
     if (start.empty()) {
         const char* dl = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
         start = dl ? dl : "";
     }
     s_dialogOpen = true;
-    logf("menu", "disc: file dialog");
-    SDL_ShowOpenFileDialog(
+    s_dialogDisc = slot;
+    logf("menu", "disc %d: file dialog", slot + 1);
+    const std::string title = "Choose disc " + std::to_string(slot + 1) + " of Metal Gear Solid: The Twin Snakes";
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, const_cast<SDL_DialogFileFilter*>(filters));
+    SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 2);
+    SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, aurora_get_window());
+    if (!start.empty()) SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, start.c_str());
+    SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str());
+    SDL_ShowFileDialogWithProperties(
+        SDL_FILEDIALOG_OPENFILE,
         [](void*, const char* const* files, int) {
             std::lock_guard lk(s_dialogMutex);
             s_dialogDone = true;
@@ -1791,7 +1899,8 @@ void discDialogOpen() {
             if (!files) s_dialogErrorText = SDL_GetError();
             else s_dialogFile = files[0] ? files[0] : "";
         },
-        nullptr, aurora_get_window(), filters, 2, start.empty() ? nullptr : start.c_str(), false);
+        nullptr, props);
+    SDL_DestroyProperties(props);  // (read by the call: SDL_ShowOpenFileDialog does the same)
 }
 
 void discDialogPoll() {
@@ -1807,7 +1916,7 @@ void discDialogPoll() {
         }
         file = s_dialogFile;
     }
-    if (!file.empty()) discChoose(file);  // (empty: canceled)
+    if (!file.empty()) discPick(file, s_dialogDisc);  // (empty: canceled)
 }
 
 // a disc drawn next to the status: gold when ready
@@ -1822,76 +1931,107 @@ void drawDiscIcon(ImDrawList* dl, ImVec2 c, float r, bool ready) {
     dl->AddCircle(c, r * 0.3f, alpha(col, 160), 24, 1.5f * s_ui);
 }
 
+// one disc's status: a disc drawn, DISC N and its state, what it is (or what is wrong), where
+void discCard(int slot) {
+    const DiscSecond& second = discSecond();
+    const bool ready = slot ? !second.path.empty() : discReady();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x, h = 96.f * s_ui, r = 34.f * s_ui;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(8, 22, 14, 200), 6.f * s_ui);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), alpha(ready ? kGold : kAmber, ready ? 110 : 70), 6.f * s_ui, 0, 1.f);
+    drawDiscIcon(dl, ImVec2(p.x + 20.f * s_ui + r, p.y + h * 0.5f), r, ready);
+    const float tx = p.x + 40.f * s_ui + 2.f * r, tw = w - (tx - p.x) - 16.f * s_ui;
+    std::string title = slot ? "DISC 2   " : "DISC 1   ";
+    title += ready ? "READY" : slot ? "NOT FOUND YET" : s_discPath.empty() ? "NOT CHOSEN YET" : "NOT THIS DISC";
+    drawText(dl, s_fontBig ? s_fontBig : s_font, 26.f * s_ui, ImVec2(tx, p.y + 12.f * s_ui), ready ? kGold : kAmber,
+             title.c_str(), 3.f * s_ui);
+    std::string line1, line2;
+    if (slot == 0) {
+        line1 = ready ? s_discWhat : s_discPath.empty() ? std::string("The game starts from it: choose it below.") : s_discProblem;
+        line2 = s_discPath;
+    } else if (ready) {
+        line1 = second.what;
+        line2 = second.path;
+    } else {
+        line1 = "Needed near the middle of the story. It can be in another folder than disc 1.";
+        line2 = second.note;
+    }
+    const float px1 = ImGui::GetFontSize() * 0.8f, px2 = ImGui::GetFontSize() * 0.7f;
+    dl->AddText(ImGui::GetFont(), px1, ImVec2(tx, p.y + 46.f * s_ui), kText,
+                fitText(line1.c_str(), tw * ImGui::GetFontSize() / px1).c_str());
+    dl->AddText(ImGui::GetFont(), px2, ImVec2(tx, p.y + 70.f * s_ui), kDim,
+                fitText(line2.c_str(), tw * ImGui::GetFontSize() / px2).c_str());
+    ImGui::Dummy(ImVec2(w, h + 6.f * s_ui));
+}
+
 void pageDisc() {
     discDialogPoll();
     const bool ready = discReady();
-    heading("GAME DISC");
-    // the status: a disc, READY / what is wrong, what it is and where
-    {
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float w = ImGui::GetContentRegionAvail().x, h = 118.f * s_ui, r = 42.f * s_ui;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(8, 22, 14, 200), 6.f * s_ui);
-        dl->AddRect(p, ImVec2(p.x + w, p.y + h), alpha(ready ? kGold : kAmber, ready ? 110 : 70), 6.f * s_ui, 0, 1.f);
-        drawDiscIcon(dl, ImVec2(p.x + 20.f * s_ui + r, p.y + h * 0.5f), r, ready);
-        const float tx = p.x + 40.f * s_ui + 2.f * r, tw = w - (tx - p.x) - 16.f * s_ui;
-        const char* title = ready ? "READY" : s_discPath.empty() ? "NO DISC IMAGE YET" : "THIS IS NOT THE DISC";
-        drawText(dl, s_fontBig ? s_fontBig : s_font, 30.f * s_ui, ImVec2(tx, p.y + 14.f * s_ui), ready ? kGold : kAmber,
-                 title, 3.f * s_ui);
-        const std::string line1 = ready ? s_discWhat
-                                  : s_discPath.empty() ? std::string("Choose your Twin Snakes disc image below.")
-                                                       : s_discProblem;
-        const float px1 = ImGui::GetFontSize() * 0.8f, px2 = ImGui::GetFontSize() * 0.7f;
-        dl->AddText(ImGui::GetFont(), px1, ImVec2(tx, p.y + 56.f * s_ui), kText,
-                    fitText(line1.c_str(), tw * ImGui::GetFontSize() / px1).c_str());
-        dl->AddText(ImGui::GetFont(), px2, ImVec2(tx, p.y + 84.f * s_ui), kDim,
-                    fitText(s_discPath.c_str(), tw * ImGui::GetFontSize() / px2).c_str());
-        ImGui::Dummy(ImVec2(w, h + 6.f * s_ui));
-    }
+    heading("GAME DISCS");
+    discCard(0);
+    discCard(1);
     const std::string message = !s_discError.empty() ? s_discError
-                                : s_discChanged     ? std::string("Twin Snakes Recomp starts with this disc from the next start "
-                                                                  "(Back to launcher restarts now).")
-                                                    : s_discNote;
+                                : !s_discInfo.empty() ? s_discInfo
+                                : s_discChanged      ? std::string("Twin Snakes Recomp starts with this disc 1 from the next "
+                                                                   "start (Back to launcher restarts now).")
+                                                     : s_discNote;
     if (!message.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, vec(!s_discError.empty() ? kAmber : kHolo));
         ImGui::TextWrapped("%s", message.c_str());
         ImGui::PopStyleColor();
     }
     if (s_launcher && ready &&
-        buttonRow("Start game", "LAUNCH", "Start Twin Snakes with this disc. The controller's START button does this "
+        buttonRow("Start game", "LAUNCH", "Start Twin Snakes with these discs. The controller's START button does this "
                                           "from any page.", kAmber)) {
         logf("menu", "launcher: start (disc page)");
         s_launch = true;
     }
-    if (textRow("Path", s_discEdit, false,
-                "Type or paste the full path of your disc image (Ctrl+V), then Enter. Quotes around it are fine."))
-        discChoose(s_discEdit);
-    if (buttonRow("Choose the file", s_dialogOpen ? "OPEN..." : "BROWSE",
-                  "Pick the image in your system's file dialog. On a Steam Deck in Game Mode use Find it below."))
-        discDialogOpen();
-    if (buttonRow("Find it", "OPEN", "Look through your folders here, with the controller or the keyboard: Twin Snakes "
-                                     "images are marked."))
-        browseBegin(BrowseMode::Disc, Display, s_discPath.empty() ? std::string() : u8str(u8path(s_discPath).parent_path()));
+    // each disc's rows (the same names: their own ImGui IDs)
+    for (int slot = 0; slot < 2; slot++) {
+        const std::string n = std::to_string(slot + 1);
+        ImGui::PushID(slot);
+        heading(slot ? "DISC 2" : "DISC 1");
+        std::string& edit = slot ? s_disc2Edit : s_discEdit;
+        const std::string pathHelp = "Type or paste the full path of your disc " + n +
+                                     " image (Ctrl+V), then Enter. Quotes around it are fine." +
+                                     (slot ? " It can be in another folder than disc 1." : "");
+        if (textRow("Path", edit, false, pathHelp.c_str())) discPick(edit, slot);
+        const std::string dialogHelp = "Pick disc " + n + " in your system's file dialog. On a Steam Deck in Game Mode "
+                                       "use Find it below.";
+        if (buttonRow("Choose the file", s_dialogOpen && s_dialogDisc == slot ? "OPEN..." : "BROWSE", dialogHelp.c_str()))
+            discDialogOpen(slot);
+        const std::string findHelp = "Look through your folders here, with the controller or the keyboard: Twin Snakes "
+                                     "images are marked with their disc number.";
+        if (buttonRow("Find it", "OPEN", findHelp.c_str())) {
+            s_browseDisc = slot;
+            std::string start = discFolder(slot);
+            if (start.empty()) start = discFolder(1 - slot);
+            browseBegin(BrowseMode::Disc, Display, start);
+        }
+        ImGui::PopID();
+    }
     if ((!s_launcher || ready) &&
         buttonRow(s_launcher ? "Other settings" : "Back", "DONE", "Back to the rest of this page (B / Esc too)."))
         discPageClose();
     ImGui::Dummy(ImVec2(0, 8.f * s_ui));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kDim));
-    ImGui::TextWrapped("Twin Snakes Recomp plays from your own disc image of Metal Gear Solid: The Twin Snakes for the "
-                       "GameCube (USA, GGSEA4, revision 0): an .iso, .gcm, .rvz or .wia file, as Dolphin uses them. "
-                       "Choose it once; Twin Snakes Recomp remembers where it is.");
+    ImGui::TextWrapped("Twin Snakes Recomp plays from your own disc images of Metal Gear Solid: The Twin Snakes for the "
+                       "GameCube (USA, GGSEA4, revision 0): .iso, .gcm, .rvz or .wia files, as Dolphin uses them. The game "
+                       "starts from disc 1 and asks for disc 2 near the middle of the story; Twin Snakes Recomp changes to "
+                       "it by itself. The two can be in different folders. Choose them once; Twin Snakes Recomp remembers "
+                       "where they are.");
     ImGui::PopStyleColor();
 }
 
 bool discPageShown() { return s_discPage; }
 bool discBrowserShown() { return s_browsing && s_browseMode == BrowseMode::Disc; }
 
-// the GAME row's value: the image's file name (or what is wrong)
+// the Game discs row's value: which are ready (or what is wrong)
 std::string discRowText() {
     if (s_discPath.empty()) return "CHOOSE";
-    if (!s_discProblem.empty()) return "NOT USABLE: CHOOSE";
-    const std::string name = u8str(u8path(s_discPath).filename());
-    return fitText(name, 330.f * s_ui);
+    if (!s_discProblem.empty()) return "DISC 1 NOT USABLE: CHOOSE";
+    return discSecondFound() ? "DISC 1 AND 2 READY" : "DISC 2 NOT FOUND";
 }
 
 // main.cpp (through gx_bridge.cpp): the disc the game starts with, and why the launcher asks for one
@@ -1918,7 +2058,7 @@ bool menuStepBack() {
 
 void pageBrowse(settings::Settings& s) {
     const bool disc = s_browseMode == BrowseMode::Disc;
-    heading(disc ? "FIND YOUR DISC IMAGE" : "CHOOSE A TEXTURE PACK FOLDER");
+    heading(!disc ? "CHOOSE A TEXTURE PACK FOLDER" : s_browseDisc ? "FIND DISC 2" : "FIND DISC 1");
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kHolo));
     ImGui::TextWrapped("%s", s_browseDir.c_str());
     ImGui::PopStyleColor();
@@ -1943,10 +2083,11 @@ void pageBrowse(settings::Settings& s) {
         const BrowseEntry& e = s_browseList[i];
         if (!e.file) continue;
         ImGui::PushID(int(i));
-        const bool picked =
-            folderRow(e.name.c_str(), e.ok ? "TWIN SNAKES" : "NOT THIS ONE", e.help.c_str(), e.ok ? kAmber : kDim);
+        // (the disc looked for in amber, the other disc of the set in green: it is taken as itself)
+        const bool picked = folderRow(e.name.c_str(), !e.ok ? "NOT THIS ONE" : e.disc ? "DISC 2" : "DISC 1",
+                                      e.help.c_str(), !e.ok ? kDim : e.disc == s_browseDisc ? kAmber : kHolo);
         ImGui::PopID();
-        if (picked && discChoose(e.path)) {
+        if (picked && discPick(e.path, s_browseDisc)) {
             browseClose();
             return;
         }
@@ -2805,7 +2946,7 @@ void launcherOpen() {
     s_usingPad = SDL_HasGamepad();  // (button hints; the first input decides after that)
     s_padDevice = s_usingPad && aurora::pad::port_controller(0) != 0;  // (the Controls page's device)
     setOpen(true);
-    if (!discReady()) discPageOpen();  // (no disc yet: that first)
+    if (!discReady() || !discSecondFound()) discPageOpen();  // (a disc missing: that first; Start game on top)
 }
 
 void launcherSetDisc(const std::string& path, const std::string& note) { discSet(path, note); }
@@ -2824,13 +2965,24 @@ bool launcherFrame() {
     // R2_LAUNCHER_AUTO=<seconds> (tests): start the game that long after the launcher opened
     static const char* autoEnv = getenv("R2_LAUNCHER_AUTO");
     static const u64 openedTb = tbNow();
-    // R2_LAUNCHER_DISC=<path> (tests): that path entered on the disc page 1 s after it opened
-    static const char* discEnv = getenv("R2_LAUNCHER_DISC");
-    static bool discDone = false;
-    if (discEnv && !discDone && double(tbNow() - openedTb) / double(kTbClock) >= 1.0) {
-        discDone = true;
-        logf("menu", "launcher: R2_LAUNCHER_DISC %s: %s", discEnv, discChoose(discEnv) ? "taken" : "refused");
-    }
+    // R2_LAUNCHER_DISC=<path>[|<path>] (tests): those paths entered on disc 1's path row 1 s after
+    // the launcher opened (R2_LAUNCHER_DISC2: on disc 2's, those first), each a second after the last
+    static const char* discEnv[2] = {getenv("R2_LAUNCHER_DISC"), getenv("R2_LAUNCHER_DISC2")};
+    static size_t discAt[2] = {0, 0};
+    static int discNext = 1;
+    if (double(tbNow() - openedTb) / double(kTbClock) >= double(discNext))
+        for (int slot = 1; slot >= 0; slot--) {
+            const std::string list = discEnv[slot] ? discEnv[slot] : "";
+            if (discAt[slot] >= list.size()) continue;
+            const size_t end = std::min(list.find('|', discAt[slot]), list.size());
+            const std::string one = list.substr(discAt[slot], end - discAt[slot]);
+            discAt[slot] = end + 1;
+            discNext++;
+            if (!discPageShown()) discPageOpen();
+            logf("menu", "launcher: R2_LAUNCHER_DISC%s %s: %s", slot ? "2" : "", one.c_str(),
+                 discPick(one, slot) ? "taken" : "refused");
+            break;
+        }
     // R2_LAUNCHER_BROWSE=<folder> (screenshots): the disc browser on that folder
     static const char* browseEnv = getenv("R2_LAUNCHER_BROWSE");
     static bool browseDone = false;

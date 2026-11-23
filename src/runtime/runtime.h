@@ -84,6 +84,7 @@ enum Event : int {
     EV_EXI0,
     EV_EXI1,
     EV_EXI2,
+    EV_DICOVER,  // hw.cpp: the drive's lid opening and closing for a disc change
     EV_COUNT
 };
 void decWrite(u32 v);
@@ -123,9 +124,25 @@ bool discOpen(const std::string& path);
 bool discRead(u64 off, void* dst, u32 len);
 // main.cpp: whether an image is the disc Twin Snakes Recomp needs (Twin Snakes, USA, GGSEA4 revision 0):
 // "" if so, else why not in a sentence; *what: what it is ("Metal Gear Solid: The Twin Snakes (GGSEA4),
-// RVZ image, 1.4 GiB") when it could be read
-std::string discProblem(const std::string& path, std::string* what = nullptr);
+// RVZ image, 1.4 GiB") when it could be read; *number: 0 / 1 for disc 1 / disc 2 of that release (disc 2
+// is a "problem" here: the game starts from disc 1), -1 for anything else
+std::string discProblem(const std::string& path, std::string* what = nullptr, int* number = nullptr);
 std::string discFileAt(u64 off);  // "path+0xoffset" of the disc file containing off (debugging)
+// main.cpp: the two discs. The game starts from disc 1 and asks for disc 2 later; the port finds
+// disc 2 next to disc 1 and changes it without the player (hw.cpp diWantDisc).
+int discNumber();                  // the disc in the drive (0 = disc 1, 1 = disc 2)
+std::string discPath(int number);  // that disc's image, "" if not known
+bool discInsert(int number);       // that disc into the drive (false: no image for it)
+std::string discSecondProblem(const std::string& path);  // "" if the image is disc 2, else why not
+// the other disc of the set next to the image at path (number 0 = disc 1): the same name with the
+// digit changed, else any image of that disc in the folder; "" if none
+std::string discFindPartner(const std::string& path, int number);
+bool discSetSecond(const std::string& path);             // disc 2 as the player chose it (launcher)
+// disc 2 for this disc 1: the one chosen (setting disc2_path, any folder), else next to disc 1, else
+// in the usual folders; "" if none. *note: why the one chosen before cannot be used.
+std::string discFindSecondFor(const std::string& first, std::string* note = nullptr);
+void diWantDisc(int number);  // hw.cpp: the game asked for this disc (hle_game.cpp, DVDChangeDiskAsync)
+void diDiscChosen();          // hw.cpp: disc 2 chosen while the game waits for it: change it now
 void hwInit();
 void viFrameHook();  // called once per guest frame (XFB handoff)
 bool viIsFramebuffer(u32 addr);  // hw.cpp: has the VI been told to scan out this XFB?
@@ -172,6 +189,7 @@ void set(int item, bool on);  // applied at the game's next frame
 namespace gfx {
 bool menuOpen();  // gfx/menu.cpp: the settings menu has the controls (the game sees idle pads)
 bool launcherShowing();  // gfx/menu.cpp: the launcher is up (the game has not started)
+void toast(const std::string& text);  // gfx/menu.cpp: a short message on screen
 // gfx/touch.cpp: on-screen touch controls (Android): every SDL event, drawn inside a frame,
 // merged into port 1's PADStatus (false: not in use)
 void touchEvent(const void* sdlEvent);

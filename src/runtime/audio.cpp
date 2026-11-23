@@ -19,7 +19,8 @@
 // Speakers (setting speakers): stereo plays the game's own mix - in its Pro Logic II mode
 // matrix-encoded for a receiver's decoder, as the GameCube's output was. 5.1 and 7.1 play the
 // surround discretely: the DSP keeps the rear and the surround channel it folds into the stereo
-// (musyx_dsp.cpp, musyxDiscreteBlock) and the output takes them back out onto speakers of their
+// (Twin Snakes: ax_dsp.cpp axDiscreteBlock, the game's Pro Logic II mode; musyx_dsp.cpp
+// musyxDiscreteBlock for MusyX games) and the output takes them back out onto speakers of their
 // own (front L/R; center and LFE silent: the game pans between L and R; 7.1 splits the rear into
 // side and back pairs). Automatic picks from the default device's channels (the system's
 // speaker setup). Blocks the DSP did not write play on the front pair.
@@ -34,6 +35,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "hw/ax_dsp.h"
 #include "hw/musyx_dsp.h"
 #include "runtime.h"
 #include "settings.h"
@@ -267,8 +269,9 @@ void push(const u8* data, u32 frames, u32 rate) {
     s_perfBlocks++;
     if (peak > s_perfPeak.load(std::memory_order_relaxed)) s_perfPeak.store(peak, std::memory_order_relaxed);
     if (s_dump && !s_dumpChannels) s_dumpChannels = outputChannels();
-    const s16* discrete =
-        (s_stream && s_channels > 2) || s_dumpChannels > 2 ? musyxDiscreteBlock(data, frames) : nullptr;
+    const s16* discrete = (s_stream && s_channels > 2) || s_dumpChannels > 2
+                              ? (axDspActive() ? axDiscreteBlock(data, frames) : musyxDiscreteBlock(data, frames))
+                              : nullptr;
     static std::vector<s16> buf;
     if (s_dump) {
         if (!s_dumpRate) s_dumpRate = rate;

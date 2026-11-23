@@ -55,6 +55,7 @@ void set(const std::string& key, const std::string& value) {
     const int n = atoi(value.c_str());
     if (key == "launcher") s.launcher = parseBool(value);
     else if (key == "disc_path") s.discPath = value;
+    else if (key == "disc2_path") s.disc2Path = value;
     else if (key == "fullscreen") s.fullscreen = parseBool(value);
     else if (key == "resolution") { if (n >= 0 && n < int(Resolution::Count)) s.resolution = Resolution(n); }
     else if (key == "msaa") s.msaa = n >= 4 ? 4 : 1;
@@ -81,10 +82,12 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "fast_disc") s.fastDisc = parseBool(value);
     else if (key == "skip_cutscenes") s.skipCutscenes = parseBool(value);
     else if (key == "invincible") s.invincible = parseBool(value);
-    else if (key == "infinite_lives") s.infiniteLives = parseBool(value);
     else if (key == "infinite_ammo") s.infiniteAmmo = parseBool(value);
-    else if (key == "perfect_stats") s.perfectStats = parseBool(value);
-    else if (key == "all_craft") s.allCraft = parseBool(value);
+    else if (key == "infinite_o2") s.infiniteO2 = parseBool(value);
+    else if (key == "infinite_grip") s.infiniteGrip = parseBool(value);
+    else if (key == "no_reload") s.noReload = parseBool(value);
+    else if (key == "stealth_suit") s.stealthSuit = parseBool(value);
+    else if (key == "bandana") s.bandana = parseBool(value);
     else if (key == "achievements") s.achievements = parseBool(value);
     else if (key == "ra_user") s.raUser = value;
     else if (key == "ra_token") s.raToken = value;
@@ -201,13 +204,14 @@ std::string summary() {
     const Settings& s = s_settings;
     char b[4096];
     snprintf(b, sizeof b,
-             "disc_path=%s launcher=%d check_updates=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d hud_edges=%d tile_menus=%d game_dither=%d "
+             "disc_path=%s disc2_path=%s launcher=%d check_updates=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d hud_edges=%d tile_menus=%d game_dither=%d "
              "show_fps=%d volume=%d background_audio=%d speakers=%s skip_logos=%d skip_cutscenes=%d fast_disc=%d invincible=%d "
-             "infinite_lives=%d infinite_ammo=%d perfect_stats=%d all_craft=%d custom_textures=%d prefetch_textures=%d "
+             "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
              "textures_folder=%s button_layout=%s button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d bumper_clicks=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
-             s.discPath.empty() ? "-" : s.discPath.c_str(), s.launcher, s.checkUpdates, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.hudEdges,
+             s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.hudEdges,
              s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.skipLogos, s.skipCutscenes,
-             s.fastDisc, s.invincible, s.infiniteLives, s.infiniteAmmo, s.perfectStats, s.allCraft, s.customTextures,
+             s.fastDisc, s.invincible, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
+             s.customTextures,
              s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
              buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.bumperClicks, gyroModeName(s.gyroMode),
              s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.stateSlot, s.achievements, s.raUser.empty() ? "-" : s.raUser.c_str(),
@@ -225,8 +229,10 @@ void save() {
         return;
     }
     fprintf(f, "# Twin Snakes Recomp settings (also editable in game: F1 or the controller's Back/Select button)\n");
-    fprintf(f, "# your Twin Snakes disc image (chosen in the launcher); empty: one next to Twin Snakes Recomp, else it asks\n");
+    fprintf(f, "# your Twin Snakes disc 1 image (chosen in the launcher); empty: one next to Twin Snakes Recomp, else it asks\n");
     fprintf(f, "disc_path=%s\n", s.discPath.c_str());
+    fprintf(f, "# your disc 2 image (chosen in the launcher; any folder); empty: the one next to disc 1\n");
+    fprintf(f, "disc2_path=%s\n", s.disc2Path.c_str());
     fprintf(f, "# the launcher (these settings before the game starts); 0: straight into the game\n");
     fprintf(f, "launcher=%d\n", s.launcher);
     fprintf(f, "fullscreen=%d\n", s.fullscreen);
@@ -236,7 +242,7 @@ void save() {
     fprintf(f, "msaa=%d\n", s.msaa);
     fprintf(f, "# anisotropic filtering forced on: 1 off (the game's own), 2, 4, 8, 16\n");
     fprintf(f, "anisotropy=%d\n", s.anisotropy);
-    fprintf(f, "# 0 4:3, 1 16:9, 2 16:10, 3 21:9, 5 match the window (at most 21:9)\n");
+    fprintf(f, "# 0 4:3, 1 16:9, 2 16:10, 3 21:9, 4 32:9, 5 match the window (at most 32:9)\n");
     fprintf(f, "aspect=%d\n", int(s.aspect));
     fprintf(f, "fps=%d\n", s.fps);
     fprintf(f, "show_fps=%d\n", s.showFps);
@@ -261,12 +267,15 @@ void save() {
     fprintf(f, "skip_cutscenes=%d\n", s.skipCutscenes);
     fprintf(f, "# disc reads at SSD speed rather than the GameCube drive's 3 MB/s (shorter loading)\n");
     fprintf(f, "fast_disc=%d\n", s.fastDisc);
+    fprintf(f, "# cheats: Snake's life kept full, every weapon's ammo kept at its most, the O2 gauge kept full\n");
     fprintf(f, "invincible=%d\n", s.invincible);
-    fprintf(f, "infinite_lives=%d\n", s.infiniteLives);
     fprintf(f, "infinite_ammo=%d\n", s.infiniteAmmo);
-    fprintf(f, "perfect_stats=%d\n", s.perfectStats);
-    fprintf(f, "# every craft a mission allows in its hangar (the craft passcodes and medal rewards)\n");
-    fprintf(f, "all_craft=%d\n", s.allCraft);
+    fprintf(f, "infinite_o2=%d\n", s.infiniteO2);
+    fprintf(f, "# grip time that does not run down, magazines that stay full, the stealth suit and the bandana given\n");
+    fprintf(f, "infinite_grip=%d\n", s.infiniteGrip);
+    fprintf(f, "no_reload=%d\n", s.noReload);
+    fprintf(f, "stealth_suit=%d\n", s.stealthSuit);
+    fprintf(f, "bandana=%d\n", s.bandana);
     fprintf(f, "# texture packs in the textures folder next to this file (Dolphin's format)\n");
     fprintf(f, "custom_textures=%d\n", s.customTextures);
     fprintf(f, "# texture packs loaded into memory before the game starts (up to half the RAM)\n");

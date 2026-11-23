@@ -47,3 +47,6 @@ hle     MakeProjection
 
 # The codec's background: the frame on screen copied on the GPU (src/runtime/hle_game.cpp)
 hle     XfbToTexture
+
+# The disc change: the drive model swaps to the disc the game asks for (src/runtime/hle_game.cpp, hw.cpp)
+hle     DVDChangeDiskAsync

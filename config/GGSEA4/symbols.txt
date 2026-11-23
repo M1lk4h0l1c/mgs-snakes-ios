@@ -22,6 +22,7 @@
 8001E978 OSPanic                 # sigmatch exact
 8001CAD0 OSDefaultExceptionHandler  # sigmatch exact
 8002799C DVDReadAsyncPrio        # sigmatch exact
+80029AF0 DVDChangeDiskAsync      # (block r3, disc ID r4, callback r5): command 3 (called from the module at 7F2379B0); its assert "DVDChangeDiskAsync(): You can't specify NULL to company name"
 80021874 RealMode                # sigmatch exact (2003 SDK): rfi into the BAT setup with IR/DR off
 800217F4 Config24MB              # sigmatch exact (two candidates: 800217F4, 80021774)
 8002148C OSLink                  # called by the module loader 800066F8 with (module, bss)
@@ -53,6 +54,15 @@
 7F493638 StageSlotTable          # two pointers (module data, ADDR32 relocations): StageSlotA, StageSlotB
 805A18F8 StageSlotA              # a stage record: its area name at +0x30 ("area01a" at the dock)
 805A345C StageSlotB              # the other one (current / next not known yet)
+# The game's status record (the one StageSlotTable's first pointer names: the LIFE bar and O2 gauge
+# read it): life +0x11E, its most +0x120, O2 +0x122, its most +0x124; s16 arrays per weapon and item
+80556C90 WeaponAmmoPtr           # (bss) -> s16 per weapon: its ammo, -1 not had (the record + 0x2D4)
+80556C94 WeaponAmmoMaxPtr        # (bss) -> s16 per weapon: the most it can hold
+80556C98 ItemCountPtr            # (bss) -> s16 per item: how many (the item box's "%d/%d")
+80556C9C ItemCountMaxPtr         # (bss) -> s16 per item: the most
+8055780C SnakeActorPtr           # (bss) -> Snake's actor: life +0x5B2 (what damage takes), grip time +0x158
+80580936 MagazineSize            # (bss) s16: the rounds a magazine of the weapon in hand holds (15 with the SOCOM)
+8058093A MagazineRounds          # (bss) s16: the rounds left in it
 # Cameras (the module): every 3D view's projection comes from MakeProjection, at exactly 4:3
 7F3BF15C ViewSetup               # at stage load: the view objects' matrices (MakeProjection, 7F114E64, 7F1146A0)
 7F114BA0 MakeProjection          # (out r3, zoom f1, x scale f2, y scale f3, offsets f4 f5, depth f6 f7, f8 + stack): zoom x projection
