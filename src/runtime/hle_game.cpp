@@ -47,7 +47,139 @@ void hle_OSLink(Ctx& c) {
     orig(c);
 }
 
-bool cinematicSkip() { return false; }  // not wired up yet
+std::string stageName(const char* sym);
+
+// --- Skip intro logos (the setting) -----------------------------------------------------------
+// From power-on the game shows its logos for ~13 s (Konami, Konami Computer Entertainment Japan,
+// Silicon Knights, Dolby Pro Logic II; in the title stage n_title, after the boot stage init),
+// then checks the memory card (it may ask the player something: a card to format), then plays the
+// intro (stage demo50a, ~4 min) and only then shows the title screen. Start does nothing during
+// the logos; the intro the game skips by itself on Start (to the title).
+// With the setting on, the player sees none of it: from power-on to the title screen nothing is
+// drawn (gx_bridge.cpp: black frames) and the sound is silent. The logos run flat out - retraces
+// at kSkipHz, the sound clock and disc reads as fast (Red Two's cinematic skip) - until the game
+// first sends the memory card a command (its check: never during the logos). The check runs at
+// normal speed: if the intro has not begun loading kCardAskRetraces later, the game is asking the
+// player something (a card to format) and the picture and sound come back for it. Once the intro
+// has loaded it runs flat out again with Start pressed for the player until the game leaves it,
+// and the picture comes back when the title stage has loaded. Measured with the player's card:
+// the card check at 19.2 s of the game's time from power-on (~1,150 retraces), the intro's load
+// begun ~0.3 s after it.
+constexpr int kSkipHz = 600;
+constexpr u32 kLogoRetracesMax = 3000;  // (a safety net: 50 s of the game's time)
+constexpr u32 kCardAskRetraces = 90;    // 1.5 s at normal speed
+constexpr u32 kTitleRetracesMax = 600;  // the title's load: shown after 10 s whatever happens
+constexpr int kIntroPressesMax = 20;    // Start pressed every 30 retraces, 20 times at most
+enum class BootSkip { Unset, Logos, CardCheck, Intro, Title, Done };
+BootSkip s_boot = BootSkip::Unset;
+bool s_hide = false;  // nothing drawn (the boot is being skipped)
+bool s_fast = false;  // retraces, sound and disc at kSkipHz
+bool s_mute = false;
+bool cinematicSkip() { return s_hide; }
+
+// Applies s_fast and s_mute (after a change).
+void bootApply() {
+    const double speed = s_fast ? kSkipHz * 1001.0 / 60000.0 : 1.0;
+    viSetRate(s_fast ? kSkipHz : settings::appliedFps(settings::get().fps));
+    setAudioSpeed(speed, s_mute);
+    setDvdBoost(speed);
+}
+
+void bootShow(const char* why) {
+    input::holdStartForGame(false);
+    s_hide = s_fast = s_mute = false;
+    bootApply();
+    s_boot = BootSkip::Done;
+    logf("skip", "%s", why);
+}
+
+void bootSkipTick() {
+    static u32 since = 0, startCard = 0;
+    static int presses = 0;
+    static bool asked = false;
+    if (s_boot == BootSkip::Done) return;
+    const u32 now = viRetraceCount();
+    if (s_boot == BootSkip::Unset) {
+        if (!settings::get().skipLogos) {
+            s_boot = BootSkip::Done;
+            return;
+        }
+        s_boot = BootSkip::Logos;
+        since = now;
+        startCard = cardCommandCount();
+        s_hide = s_fast = s_mute = true;
+        bootApply();
+        logf("skip", "skipping the logos and the intro (Skip intro logos)");
+        return;
+    }
+    const std::string a = stageName("StageSlotA"), b = stageName("StageSlotB");
+    const bool boot = a.empty() || a == "init" || a == "n_title";
+    const u32 n = now - since;
+    switch (s_boot) {
+    case BootSkip::Logos:
+        if (cardCommandCount() != startCard) {
+            logf("skip", "logos skipped: the memory card check after %u retraces (%.1f s of the game's time)", n,
+                 n * 1001.0 / 60000.0);
+            s_fast = false;
+            bootApply();
+            s_boot = BootSkip::CardCheck;
+            since = now;
+        } else if (!boot && a != "demo50a") {
+            bootShow(("stage " + a + " before the intro: nothing to skip").c_str());
+        } else if (n > kLogoRetracesMax) {
+            bootShow("the logos did not end in time: left to play");
+        } else if (a == "demo50a") {
+            s_boot = BootSkip::CardCheck;  // (the intro came first: taken at the next retrace)
+            since = now;
+        }
+        return;
+    case BootSkip::CardCheck:
+        // (the check may wait for the player for any time; the intro follows it)
+        if (a == "demo50a") {
+            s_boot = BootSkip::Intro;
+            since = now;
+            presses = 0;
+            s_hide = s_fast = s_mute = true;
+            bootApply();
+        } else if (!boot) {
+            bootShow(("stage " + a + " before the intro: nothing to skip").c_str());
+        } else if (!asked && n > kCardAskRetraces) {
+            asked = true;
+            s_hide = s_mute = false;
+            bootApply();
+            logf("skip", "the memory card check is asking something: shown");
+        }
+        return;
+    case BootSkip::Intro: {
+        if (a != "demo50a") {
+            input::holdStartForGame(false);
+            logf("skip", "intro skipped (Start pressed %d time%s): stage %s", presses, presses == 1 ? "" : "s",
+                 a.c_str());
+            s_fast = s_mute = false;  // (the title's music may begin while it loads)
+            bootApply();
+            s_boot = BootSkip::Title;
+            since = now;
+            return;
+        }
+        if (b != "demo50a") return;  // (loading: Start waits until it has loaded)
+        const u32 t = n % 30;
+        if (t == 0) {
+            if (presses == kIntroPressesMax) {
+                bootShow("the intro did not take Start: left to play");
+                return;
+            }
+            presses++;
+        }
+        input::holdStartForGame(t < 8);
+        return;
+    }
+    case BootSkip::Title:
+        if (a == b) bootShow(("title screen shown: stage " + a).c_str());
+        else if (n > kTitleRetracesMax) bootShow("the title took long to load: shown");
+        return;
+    default: return;
+    }
+}
 
 // The area the game has loaded: two stage records in the module's bss (StageSlotA / StageSlotB in
 // symbols.txt; the module's data points at them from 0x7F493638) hold its name at +0x30 -
@@ -199,6 +331,7 @@ void cheatsTick() {
 void gameStateTick() {
     static std::string last;
     static u32 n = 0;
+    bootSkipTick();
     cheatsTick();
     if (++n % 15) return;  // (four times a second is enough)
     // Widescreen HUD at the screen edges (the setting): in play and in cutscenes. Aurora moves 2D

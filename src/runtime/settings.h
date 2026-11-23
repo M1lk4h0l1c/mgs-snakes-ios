@@ -87,8 +87,7 @@ struct Settings {
     bool backgroundAudio = true;  // keep playing while the window is in the background
     Speakers speakers = Speakers::Auto;
     // game
-    bool skipLogos = false;      // boot straight past the legal screen, intro and logos
-    bool skipCutscenes = false;  // B (or Start) skips the opening crawl and in-game cutscenes
+    bool skipLogos = false;      // boot straight to the title screen (past the logos and the intro)
     // Disc reads at 200 MB/s instead of the drive's 3 MB/s (Dolphin's "Speed up Disc Transfer
     // Rate"): the hangar + Battle of Hoth load read ~50 MiB, ~16 s of it waiting on the drive.
     // Automated runs default to the drive's speed (their input scripts are timed for it).

@@ -167,6 +167,7 @@ std::string cardImagePath(int slot);                       // the image file of 
 bool cardCurrentImage(int slot, std::vector<u8>& out);     // the inserted card (false: none yet)
 void cardDetach(int slot);  // the file was replaced: keep the game's later writes in memory only
 void cardFlushNow();        // card writes not yet in the image file go there now (before quitting)
+u32 cardCommandCount();     // memory card commands the game has sent so far (any slot)
 // main.cpp: start a new instance with the same arguments, then quit. The new instance goes
 // straight into the game, or to the launcher with toLauncher (R2_LAUNCHER=1/0 in its environment).
 void restartGame(bool toLauncher = false);
@@ -213,6 +214,8 @@ void poll();  // once per frame: Aurora pads/keyboard -> SI controller state
 void rumble(int chan, u32 cmd);  // SI motor bits: 0 stop, 1 rumble, 2 hard stop
 // the MGS2 button layout's View: the codec (the game's Start + A), sent for a moment (gfx/menu.cpp)
 void codecPress();
+// Start held on port 1 for the game while on (hle_game.cpp: Skip intro logos skips the intro)
+void holdStartForGame(bool on);
 bool isPlayStation(int sdlGamepadType);  // an SDL_GamepadType of a PS3 / PS4 / PS5 controller
 bool port1PlayStation();  // port 1's controller is a PlayStation one (as of the last poll; button prompts)
 // the settings' deadzone (round, rescaled) and sensitivity of the control stick or the C-stick; -1..1

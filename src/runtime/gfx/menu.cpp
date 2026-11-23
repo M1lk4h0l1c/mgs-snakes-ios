@@ -1223,9 +1223,9 @@ void pageGameplay(settings::Settings& s) {
                   "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner."))
         s_changed = true;
     heading("CINEMATICS");
-    if (toggleRow("Skip intro logos", s.skipLogos, "Reach the title screen in seconds.")) s_changed = true;
-    if (toggleRow("Skippable cutscenes", s.skipCutscenes,
-                  "Not wired up for this game yet."))
+    if (toggleRow("Skip intro logos", s.skipLogos,
+                  "The game starts on the title screen: the logos and the intro movie are skipped. The memory card "
+                  "check still asks if your card needs it. (Start skips cutscenes in the game itself.)"))
         s_changed = true;
 }
 
@@ -3182,7 +3182,7 @@ void applyDisplaySettings() {
         const bool full = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;
         if (full != s.fullscreen) SDL_SetWindowFullscreen(w, s.fullscreen);
     }
-    viSetRate(settings::appliedFps(s.fps));
+    if (!cinematicSkip()) viSetRate(settings::appliedFps(s.fps));  // (a skip sets it back when it ends)
 }
 
 // Before the game starts, every pipeline in the cache is built (gx_bridge.cpp precompileShaders);
@@ -3364,19 +3364,6 @@ void menuDraw() {
             y = pb.y + 10.f * ui;
             ++it;
         }
-    }
-    if (cinematicSkip()) {
-        const char* text = "SKIPPING";
-        const float px = 34.f * ui;
-        const float tw = textWidth(s_font, px, text, 8.f * ui);
-        const ImVec2 c(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
-        const float pulse = 0.6f + 0.4f * std::sin(t * 6.f);
-        drawText(fg, s_font, px, ImVec2(c.x - tw * 0.5f, c.y - px * 0.5f), alpha(kGold, int(255 * pulse)), text, 8.f * ui,
-                 alpha(kAmber, 40));
-        const float bw = tw * 1.2f, y = c.y + px * 0.9f;
-        fg->AddRectFilled(ImVec2(c.x - bw * 0.5f, y), ImVec2(c.x + bw * 0.5f, y + 2.f * ui), alpha(kGold, 60));
-        const float x = c.x - bw * 0.5f + std::fmod(t * 0.8f, 1.f) * bw * 0.8f;
-        fg->AddRectFilled(ImVec2(x, y), ImVec2(x + bw * 0.2f, y + 2.f * ui), kAmber);
     }
     if (s_open && !drawMenu(s, t)) {
         logf("menu", "controller B: close");

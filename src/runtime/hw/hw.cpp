@@ -772,6 +772,11 @@ void cardDetach(int slot) {
 
 void cardFlushNow() { cardFlushAll(); }
 
+// Commands the game has sent to a memory card (Skip intro logos ends its fast-forward at the
+// game's first: the card check after the logos, which may ask the player something).
+static u32 s_cardCommands = 0;
+u32 cardCommandCount() { return s_cardCommands; }
+
 namespace {
 
 // A formatted card's header serial is the console's flash ID scrambled by a generator seeded
@@ -811,6 +816,7 @@ void cardSelect(int ch) {
 void cardDeselect(int ch) {
     MemCard& m = s_card[ch];
     if (!m.present || m.pos == 0) return;
+    s_cardCommands++;
     static const bool log = envFlag("R2_CARD_LOG");
     if (log)
         logf("card", "cmd %02X args %02X %02X %02X %02X addr %06X: %u bytes, status %02X", m.cmd, m.args[1], m.args[2], m.args[3],

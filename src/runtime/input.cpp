@@ -815,6 +815,11 @@ void codecPress() {
     if (s_pulse.frame < 0) startPulse(PAD_BUTTON_START, PAD_BUTTON_A, "View: codec");
 }
 
+// Skip intro logos (hle_game.cpp) presses Start for the player while the intro plays: the game's
+// own skip to the title. Port 1 counts as connected meanwhile (as for a scripted press).
+static bool s_holdStart = false;
+void holdStartForGame(bool on) { s_holdStart = on; }
+
 void poll() {
     if (!s_ready) return;
     s_vblank++;
@@ -896,6 +901,13 @@ void poll() {
         if (scripted & kStickDown) st[0].stickY = -127;
         if (scripted & kStickLeft) st[0].stickX = -127;
         if (scripted & kStickRight) st[0].stickX = 127;
+    }
+    if (s_holdStart) {
+        if (st[0].err != PAD_ERR_NONE) {
+            st[0] = PADStatus{};
+            st[0].err = PAD_ERR_NONE;
+        }
+        st[0].button |= PAD_BUTTON_START;
     }
     static const bool padLog = envFlag("R2_PAD_LOG");
     if (padLog && s_vblank % 30 == 0) {

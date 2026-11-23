@@ -80,7 +80,7 @@ void set(const std::string& key, const std::string& value) {
     }
     else if (key == "skip_logos") s.skipLogos = parseBool(value);
     else if (key == "fast_disc") s.fastDisc = parseBool(value);
-    else if (key == "skip_cutscenes") s.skipCutscenes = parseBool(value);
+    else if (key == "skip_cutscenes") {}  // (retired: the game skips its own cutscenes on Start)
     else if (key == "invincible") s.invincible = parseBool(value);
     else if (key == "infinite_ammo") s.infiniteAmmo = parseBool(value);
     else if (key == "infinite_o2") s.infiniteO2 = parseBool(value);
@@ -205,11 +205,11 @@ std::string summary() {
     char b[4096];
     snprintf(b, sizeof b,
              "disc_path=%s disc2_path=%s launcher=%d check_updates=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d hud_edges=%d tile_menus=%d game_dither=%d "
-             "show_fps=%d volume=%d background_audio=%d speakers=%s skip_logos=%d skip_cutscenes=%d fast_disc=%d invincible=%d "
+             "show_fps=%d volume=%d background_audio=%d speakers=%s skip_logos=%d fast_disc=%d invincible=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
              "textures_folder=%s button_layout=%s button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d bumper_clicks=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.hudEdges,
-             s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.skipLogos, s.skipCutscenes,
+             s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.skipLogos,
              s.fastDisc, s.invincible, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
              s.customTextures,
              s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
@@ -263,8 +263,8 @@ void save() {
     fprintf(f, "check_updates=%d\n", s.checkUpdates);
     fprintf(f, "# auto (the system's speaker setup), stereo (Pro Logic II matrix-encoded), 5.1 or 7.1\n");
     fprintf(f, "speakers=%s\n", speakersName(s.speakers));
+    fprintf(f, "# start on the title screen (the logos and the intro movie skipped)\n");
     fprintf(f, "skip_logos=%d\n", s.skipLogos);
-    fprintf(f, "skip_cutscenes=%d\n", s.skipCutscenes);
     fprintf(f, "# disc reads at SSD speed rather than the GameCube drive's 3 MB/s (shorter loading)\n");
     fprintf(f, "fast_disc=%d\n", s.fastDisc);
     fprintf(f, "# cheats: Snake's life kept full, every weapon's ammo kept at its most, the O2 gauge kept full\n");
