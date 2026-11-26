@@ -159,6 +159,7 @@ std::string gameStateText();  // hle_game.cpp: what the game is doing, for the l
 u32 gameSym(const char* name);  // hle_game.cpp: an address from config/GGSEA4/symbols.txt, 0 if not identified
 bool cinematicSkip();                         // hle_game.cpp: a cinematic is being skipped
 bool gameInPlay();                            // hle_game.cpp: a stage the player plays (area*), not a menu or cutscene
+bool codecOpen();                             // hle_game.cpp: the codec is on screen (in play)
 void setGameAspect(double aspect);  // hle_game.cpp: the game's camera aspect (widescreen)
 // hw.cpp: a display copy to dest lands at this line of the VI's (front or back) frame buffer
 bool viLocateCopy(u32 dest, u32 strideBytes, u32& line, u32& lines);
@@ -204,6 +205,11 @@ void noteWidenedAspect(float aspect);  // gfx/menu.cpp: a projection aspect a ca
 bool snapshotFrameToTexture(u32 addr, u32 w, u32 h);
 void buttonIconsUpdate();  // gfx/button_icons.cpp: Xbox / PlayStation button prompts per the setting, controller and bindings
 void buttonIconsNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes);  // a bound texture (baked prompts)
+// gfx/prompt_text.cpp: the game's "PRESS START + B / + A BUTTON TO EXIT" as the MGS2 layout works
+// ("PRESS START BUTTON TO EXIT"): a bound texture (palette textures: their palette), and the
+// layout or controller changed
+void promptTextNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes, u32 tlutFmt, const u8* tlut, u32 tlutEntries);
+void promptTextUpdate();
 void setMenuTiling(bool on);    // gfx/gx_bridge.cpp: widescreen menu backgrounds tiled into the sides
 void setXfbScaleX(float scale); // gfx/gx_bridge.cpp: the VI's horizontal scaler (hw.cpp, VI HSR)
 }
@@ -214,6 +220,8 @@ void poll();  // once per frame: Aurora pads/keyboard -> SI controller state
 void rumble(int chan, u32 cmd);  // SI motor bits: 0 stop, 1 rumble, 2 hard stop
 // the MGS2 button layout's View: the codec (the game's Start + A), sent for a moment (gfx/menu.cpp)
 void codecPress();
+// the MGS2 button layout drives the game: chosen, and port 1 has a controller (as of the last poll)
+bool mgs2LayoutInUse();
 // Start held on port 1 for the game while on (hle_game.cpp: Skip intro logos skips the intro)
 void holdStartForGame(bool on);
 bool isPlayStation(int sdlGamepadType);  // an SDL_GamepadType of a PS3 / PS4 / PS5 controller

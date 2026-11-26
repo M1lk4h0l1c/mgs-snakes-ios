@@ -233,6 +233,19 @@ std::string gameStateText() {
 bool s_inPlay = false;
 bool gameInPlay() { return s_inPlay; }
 
+// The codec: XfbToTexture snapshots the frame on screen as it opens (its background), and it is
+// on screen until a frame draws the 3D scene again (it is all 2D; 30 retraces' grace for the
+// frames before its first). The MGS2 layout's Menu closes it (input.cpp).
+bool s_codec = false;
+u32 s_codecAt = 0;
+bool codecOpen() {
+    if (s_codec && (!s_inPlay || (viRetraceCount() - s_codecAt > 30 && gfx::frameHadWorld()))) {
+        s_codec = false;
+        logf("state", "codec closed");
+    }
+    return s_codec;
+}
+
 // --- cheats -----------------------------------------------------------------------------------
 // The game keeps Snake's state in one status record (the area's name at +0x30 - StageSlotA - and
 // what the LIFE bar and the O2 gauge show: life +0x11E with its most at +0x120, O2 +0x122 with its
@@ -334,6 +347,7 @@ void gameStateTick() {
     bootSkipTick();
     cheatsTick();
     if (++n % 15) return;  // (four times a second is enough)
+    codecOpen();  // (its "codec closed" line)
     // Widescreen HUD at the screen edges (the setting): in play and in cutscenes. Aurora moves 2D
     // pieces that sit clearly at one side of the 4:3 frame (the life bar, the radar; the intro's
     // scanner: its scale and readouts, its frame bars stretched to join them) out to that edge of
@@ -398,6 +412,11 @@ void hle_XfbToTexture(Ctx& c) {
     const u32 w = rmode ? rd16(rmode + 4) : 0, h = rmode ? rd16(rmode + 6) : 0;
     const bool black = rd32(gameSym("XfbToTextureBlack")) != 0;  // (it fills the texture black: as it is)
     if (black || !w || !h || w > 1024 || h > 1024 || !gfx::snapshotFrameToTexture(c.r[4], w, h)) orig(c);
+    if (s_inPlay) {
+        if (!s_codec) logf("state", "codec open");
+        s_codec = true;
+        s_codecAt = viRetraceCount();
+    }
 }
 
 // DVDChangeDiskAsync(command block r3, disc ID r4, callback r5): the SDK's disc change. The game

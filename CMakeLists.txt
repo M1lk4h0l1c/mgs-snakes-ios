@@ -175,6 +175,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/gfx/gx_bridge.cpp
     src/runtime/gfx/tex_dump.cpp
     src/runtime/gfx/button_icons.cpp
+    src/runtime/gfx/prompt_text.cpp
     src/runtime/input.cpp
     src/runtime/gyro.cpp
     src/runtime/settings.cpp

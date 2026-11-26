@@ -1,0 +1,100 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -586,10 +586,17 @@
+ // the info panel's bars and labels in its box).
+ std::array<std::vector<AnchoredRect>, 2> sCornerBoxes;
+ constexpr float LineJoin = 0.03f; // NDC: ends this close meet (the game's lines leave small gaps)
++// Pieces kept at their 4:3 place in the middle (this frame and the last): a panel's fill. Its
++// border, drawn as thin pieces along its edges, stays with it (The Twin Snakes' item and weapon
++// windows: the description panel's left border sits at x -0.461..-0.449, just past the middle's
++// limit, its right border at 0.78 - both went to the screen's edges while the panel stayed).
++std::array<std::vector<AnchoredRect>, 2> sKept;
+ 
+ void anchored_frame() noexcept {
+   if (sAnchoredFrame != g_gxState.dispCopyCount) {
+     sAnchoredFrame = g_gxState.dispCopyCount;
++    std::swap(sKept[0], sKept[1]);
++    sKept[0].clear();
+     std::swap(sAnchored[0], sAnchored[1]);
+     sAnchored[0].clear();
+     std::swap(sAnchoredLines[0], sAnchoredLines[1]);
+@@ -661,6 +668,47 @@
+   }
+ }
+ 
++// A draw that fills with one color: no texture, or one of at most 8x8 (games bind a small white
++// texture for untextured draws)
++bool solid_fill() noexcept {
++  const auto& s = g_gxState;
++  if (s.numTevStages == 0 || static_cast<u32>(s.tevStages[0].texMapId) >= GX_MAX_TEXMAP) {
++    return true;
++  }
++  const auto& obj = s.loadedTextures[static_cast<u32>(s.tevStages[0].texMapId)];
++  return obj.width() <= 8 && obj.height() <= 8;
++}
++
++// (Also a bar: the item window's LIFE bar, x -0.461..0.168, 0.036 high - its left cap, a thin piece
++// at -0.461..-0.445, went to the screen's edge.)
++void note_kept(float minX, float maxX, float minY, float maxY) noexcept {
++  const float w = maxX - minX, h = maxY - minY;
++  if (sKept[0].size() < 128 && std::max(w, h) > 0.3f && std::min(w, h) > 0.02f) {
++    sKept[0].push_back({minX, maxX, minY, maxY, false});
++  }
++}
++
++bool border_of_kept(float minX, float maxX, float minY, float maxY) noexcept {
++  constexpr float thin = 0.03f, tol = 0.03f;
++  const bool vertical = maxX - minX <= thin, horizontal = maxY - minY <= thin;
++  if (!vertical && !horizontal) {
++    return false;
++  }
++  for (const auto& list : sKept) {
++    for (const auto& r : list) {
++      if (vertical && minY >= r.minY - tol && maxY <= r.maxY + tol &&
++          ((minX >= r.minX - tol && maxX <= r.minX + tol) || (minX >= r.maxX - tol && maxX <= r.maxX + tol))) {
++        return true;
++      }
++      if (horizontal && minX >= r.minX - tol && maxX <= r.maxX + tol &&
++          ((minY >= r.minY - tol && maxY <= r.minY + tol) || (minY >= r.maxY - tol && maxY <= r.maxY + tol))) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
+ // 1: inside a piece anchored right, -1: left, 0: neither
+ int contained_side(float minX, float maxX, float minY, float maxY) noexcept {
+   constexpr float tol = 0.02f;
+@@ -798,8 +846,11 @@
+     // A bar reaching the 4:3 frame's edge on one side (half of a frame's top or bottom bar: The
+     // Twin Snakes' intro scanner): its outer end goes to the screen's edge, its inner end stays
+     // where the 4:3 layout puts it, so the bar joins what moved to the edge with what stayed in
+-    // the middle. (x' = s x + t: [a, b] -> [-1, b / k], or [a / k, 1] at the right.)
+-    if (maxX - minX > 0.2f && maxX - minX < 1.9f) {
++    // the middle. (x' = s x + t: [a, b] -> [-1, b / k], or [a / k, 1] at the right.) Only a solid
++    // fill drawn as one quad: a picture or a row of text near the edge is a piece of the HUD
++    // (The Twin Snakes' equipped item and weapon boxes, a framed 78x46 image at -0.953..-0.586,
++    // stretched from the screen's edge to their 4:3 inner end).
++    if (maxX - minX > 0.2f && maxX - minX < 1.9f && vtxCount == 4 && solid_fill()) {
+       if (minX <= -0.95f && maxX < 0.95f) {
+         const float s = (maxX / k + 1.f) / (maxX - minX);
+         return {s, 1.f / v, 1.f, -1.f - s * minX};
+@@ -847,6 +898,9 @@
+         }
+       }
+     }
++    if (border_of_kept(minX, maxX, minY, maxY)) {
++      return {1.f / k, 1.f / v};
++    }
+     if (minX >= 0.f && center > HudAnchorCenter) {
+       note_anchored(minX, maxX, minY, maxY, true);
+       return toRight;
+@@ -869,6 +923,7 @@
+     if (const int side = contained_side(minX, maxX, minY, maxY); side != 0) {
+       return side > 0 ? toRight : toLeft;
+     }
++    note_kept(minX, maxX, minY, maxY);
+   }
+   return {1.f / k, 1.f / v};
+ }

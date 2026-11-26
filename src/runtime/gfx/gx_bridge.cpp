@@ -645,9 +645,15 @@ void prepareTextures() {
                  w, h, fmt, tlut, int(mips), mode0, mode1, w, h, mips ? "_m" : "", (unsigned long long)h64,
                  isPalette(fmt) ? "_<tlut>" : "", fmt);
         }
-        {  // prompts baked into textures (button_icons.cpp; it only looks at a few sizes)
+        {  // prompts baked into textures (button_icons.cpp, prompt_text.cpp; they only look at a few sizes)
             const u32 bytes0 = textureBytes(fmt, w, h, 1);
             buttonIconsNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0);
+            if ((fmt == 8 && w == 222 && h == 14) || (fmt == 9 && w == 224 && h == 12)) {
+                const auto it = s_tlutLoads.find(tlutReg & 0x3FF);
+                if (it != s_tlutLoads.end())
+                    promptTextNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0, (tlutReg >> 10) & 3,
+                                          physPtr(it->second.addr, it->second.entries * 2), it->second.entries);
+            }
         }
         if (texdump::directory() && !s_copyDests.count(addr)) {  // R2_TEX_DUMP (tex_dump.cpp)
             const u8* all = physPtr(addr, textureBytes(fmt, w, h, 1));
@@ -1958,6 +1964,7 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     applyDisplaySettings();  // (also the ubershader mode)
     mods::texturesInit();  // texture packs (Dolphin's format) into Aurora's replacement registry
     buttonIconsUpdate();   // Xbox button prompts (button_icons.cpp)
+    promptTextUpdate();    // the MGS2 layout's prompts (prompt_text.cpp)
     static const char* backends[] = {"auto", "D3D11", "D3D12", "Metal", "Vulkan", "OpenGL", "OpenGL ES", "WebGPU", "null"};
     logf("gfx", "Aurora up: %s backend, window %ux%u", backends[info.backend], info.windowSize.width, info.windowSize.height);
     sysinfo::logDisplay();

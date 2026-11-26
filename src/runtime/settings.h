@@ -121,8 +121,10 @@ struct Settings {
     int stickDeadzone = 15;      // 0..50 (the control stick; the C-stick has its own)
     int cStickDeadzone = 15;     // 0..50
     int cStickSensitivity = 100;  // 25..200
-    // The triggers' clicks (full boost / full brake) on LB / RB, the triggers analog only, Z from
-    // RB to the right stick click (input.cpp placeClicks: the controllers' bindings)
+    // The triggers' clicks (L items, R weapons) on LB / RB, the triggers analog only (the game opens
+    // its item / weapon windows from the pull too), Z from RB to the right stick click (input.cpp
+    // placeClicks: the controllers' bindings; the MGS2 layout then leaves RB as R). Off by default:
+    // the clicks stay on the triggers (L2 / R2).
     bool bumperClicks = false;
     int stickSensitivity = 100;  // 25..200
     StickCurve stickCurve = StickCurve::Smooth;

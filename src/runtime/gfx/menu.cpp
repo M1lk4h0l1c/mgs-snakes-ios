@@ -835,7 +835,7 @@ void triggerMeter() {
         return;
     }
     const float h = ImGui::GetFrameHeight(), w = 300.f * s_ui, gap = 6.f * s_ui;
-    static const char* const kNames[2] = {"L trigger (brake)", "R trigger (throttle)"};
+    static const char* const kNames[2] = {"L trigger (items)", "R trigger (weapons)"};
     for (int i = 0; i < 2; i++) {
         const ImVec2 p(p0.x, p0.y + float(i) * (h + gap));
         const float cy = p.y + h * 0.5f;
@@ -858,8 +858,8 @@ void triggerMeter() {
         snprintf(buf, sizeof buf, "%3.0f%%   GAME %3.0f%%", t * 100.f, game * 100.f);
         const float tx = p.x + s_valueX + w + 10.f * s_ui;
         dl->AddText(ImVec2(tx, cy - ImGui::GetFontSize() * 0.5f), kDim, buf);
-        // the click: full brake / boost
-        const char* tag = i ? "BOOST" : "BRAKE";
+        // the click (from the trigger, or LB / RB with the option)
+        const char* tag = "CLICK";
         const ImVec2 ts = ImGui::CalcTextSize(tag);
         const float bx = tx + ImGui::CalcTextSize(buf).x + 14.f * s_ui, pad2 = 6.f * s_ui;
         const ImVec2 b0(bx, cy - ts.y * 0.5f - 2.f * s_ui), b1(bx + ts.x + 2.f * pad2, cy + ts.y * 0.5f + 2.f * s_ui);
@@ -2325,8 +2325,8 @@ void pageControls() {
                                   "MGS2: as in Metal Gear Solid 2 (Master Collection). In play A crouches and crawls, "
                                   "B punches, X uses the weapon, Y is the action button, RB first person view, LT / RT "
                                   "items / weapons, Menu pauses, a tap of View opens the codec (Back + Start opens this "
-                                  "menu); in menus A confirms and B cancels. GameCube: the GameCube buttons as bound "
-                                  "below.");
+                                  "menu), and Menu closes the pause screen and the codec; in menus A confirms and B "
+                                  "cancels. GameCube: the GameCube buttons as bound below.");
         static const char* const kNames[] = {"MGS2", "GAMECUBE"};
         const int cur = std::clamp(st.buttonLayout, 0, 1);
         const int next = choiceStep(cur, 2, selector("layout", kNames[cur], cur > 0, cur < 1, sel), sel);
@@ -2373,9 +2373,10 @@ void pageControls() {
     }
     heading("TRIGGERS");
     if (toggleRow("Trigger clicks on LB / RB", settings::get().bumperClicks,
-                  "A GameCube trigger clicks at the end of its pull: full boost (wings closed, no firing) or full brake. "
-                  "On: the triggers only throttle and brake, LB / RB click (as players set up in Dolphin), and Z moves "
-                  "from RB to the right stick click. Changes the controller's bindings below."))
+                  "A GameCube trigger clicks at the end of its pull; the game also opens the item (L) and weapon (R) "
+                  "windows from the pull alone. On: LB / RB click as L / R, the triggers count over their whole pull "
+                  "with no click to reach, and first person view (Z) moves from RB to the right stick click. "
+                  "Changes the controller's bindings below."))
         s_changed = true;
     triggerMeter();
     heading("ON-SCREEN BUTTONS");
@@ -3249,6 +3250,7 @@ void menuDraw() {
             if (input::JoystickAccess joy; joy) {
                 lastIconsTb = now;
                 buttonIconsUpdate();
+                promptTextUpdate();  // (the MGS2 layout's "PRESS START BUTTON TO EXIT")
             }
         }
     }
