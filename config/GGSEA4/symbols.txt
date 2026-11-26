@@ -76,3 +76,12 @@
 8004CB44 XfbToTexture            # (xfb r3, texture r4): the XFB's YUYV to an RGB565 texture on the CPU (YUV->RGB 8004CA28)
 8020BD50 XfbRenderModePtr        # (data) the render mode it reads: fbWidth +4, efbHeight +6, xfbHeight +8
 8020E568 XfbToTextureBlack       # (data) nonzero: it fills the texture black instead
+# The game's 2D overlay pass: the radar's dark box, the first-person view's tint and head shadow,
+# and the crawl view's dark ring (first person in a duct or a gap under a wall). A draw callback
+# registered at boot (7F2E4628; its texture setup 7F2E46E8: a white 8x8 RGBA8 at 80581180, texture
+# object 80581140), called every frame.
+7F2E43A4 OverlayDraw             # the crawl ring: 2 x 32 black quads, alpha 160 inside, 255 outside, orthographic in GS units
+# First-person view (Z held, and the crawl view): found by memory diffs in the holding cells
+8055772C FirstPersonFlag         # (bss) u32: 1 in first-person view, 0 otherwise
+8055774C FirstPersonPitch        # (bss) s16, 4096 a turn: stick up makes it negative (looks up), stops near -600
+8055774E FirstPersonYaw          # (bss) s16: stick right lowers it; at most ~38 a frame (200 deg/s), linear in the clamped stick to ~58 of 72

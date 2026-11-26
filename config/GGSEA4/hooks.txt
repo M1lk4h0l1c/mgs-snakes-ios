@@ -50,3 +50,6 @@ hle     XfbToTexture
 
 # The disc change: the drive model swaps to the disc the game asks for (src/runtime/hle_game.cpp, hw.cpp)
 hle     DVDChangeDiskAsync
+
+# The crawl view's dark ring: one full-screen layer in widescreen, or left out (src/runtime/hle_game.cpp)
+hle     OverlayDraw

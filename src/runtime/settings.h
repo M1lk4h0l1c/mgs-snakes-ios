@@ -87,6 +87,10 @@ struct Settings {
     bool backgroundAudio = true;  // keep playing while the window is in the background
     Speakers speakers = Speakers::Auto;
     // game
+    bool noLetterbox = false;    // the black bars of cutscenes and event cameras left out (the whole 4:3 picture)
+    // The crawl view's dark ring (first person in a duct or a gap under a wall; hle_ShadeRingDraw):
+    // shown as the game draws it (a soft gradient toward the screen's edges), or left out
+    bool crawlShade = true;
     bool skipLogos = false;      // boot straight to the title screen (past the logos and the intro)
     // Disc reads at 200 MB/s instead of the drive's 3 MB/s (Dolphin's "Speed up Disc Transfer
     // Rate"): the hangar + Battle of Hoth load read ~50 MiB, ~16 s of it waiting on the drive.
@@ -94,12 +98,21 @@ struct Settings {
     bool fastDisc = true;
     // cheats (hle_game.cpp cheatsTick: applied every retrace while in play)
     bool invincible = false;    // Snake's life kept full
+    bool passTorture = false;   // his life kept full in cutscene and event stages too (Ocelot's torture)
     bool infiniteAmmo = false;  // every weapon Snake has kept at its most ammo
     bool infiniteO2 = false;    // the O2 gauge kept full (underwater, gas)
     bool infiniteGrip = false;  // hanging from a ledge: the grip time does not run down
     bool noReload = false;      // the magazine in hand stays full
     bool stealthSuit = false;   // the stealth suit given (the game's reward for finishing it)
     bool bandana = false;       // the bandana given (likewise)
+    // Dolphin's codes for this game, built in (cheat_list.h): bit i = cheats::kItems[i] / kWeapons[i]
+    unsigned long long cheatItems = 0;  // items given and kept at their count
+    unsigned cheatWeapons = 0;          // weapons given, their ammo kept at the most
+    int palKey = -1;                    // the PAL key's form held: -1 the game's own, 0 none, 1 warm, 2 cold, 3 hot
+    bool maxGrip = false;               // the grip level at its most (the pull-ups' 300)
+    bool radarAlert = false;            // the radar kept as in an alert (Dolphin's "keep radar in alert mode")
+    // the end-of-game rank's figures: total time, saves, continues, kills, rations used
+    bool rankLowTime = false, rankNoSaves = false, rankNoContinues = false, rank999Kills = false, rankNoRations = false;
     // RetroAchievements (achievements.cpp): softcore only. The account's name and its login token
     // (from logging in with the password in the menu, or Dolphin's RetroAchievements.ini); the
     // password itself is never stored.
@@ -121,18 +134,16 @@ struct Settings {
     int stickDeadzone = 15;      // 0..50 (the control stick; the C-stick has its own)
     int cStickDeadzone = 15;     // 0..50
     int cStickSensitivity = 100;  // 25..200
-    // The triggers' clicks (L items, R weapons) on LB / RB, the triggers analog only (the game opens
-    // its item / weapon windows from the pull too), Z from RB to the right stick click (input.cpp
-    // placeClicks: the controllers' bindings; the MGS2 layout then leaves RB as R). Off by default:
-    // the clicks stay on the triggers (L2 / R2).
-    bool bumperClicks = false;
     int stickSensitivity = 100;  // 25..200
     StickCurve stickCurve = StickCurve::Smooth;
+    // First-person view (Z / RB held): stick up looks down and down looks up (Red Two's Invert Y,
+    // its issue #59). Not in the crawl view, where up crawls ahead (input.cpp poll).
+    bool invertY = false;
     // Gyro aiming (gyro.cpp): turning and tilting the controller (the Steam Deck itself, a
-    // DualSense, a Switch Pro Controller) steers the craft in flight, on top of the stick. The
+    // DualSense, a Switch Pro Controller) turns the view in first person, on top of the stick. The
     // button is an SDL gamepad button name (misc3 is the Deck's left stick touch; "touch" a finger
     // on a touchpad); on a controller without it the gyro uses the first of misc3, touch and
-    // leftstick it has. Sensitivities are percent (100: the craft turns as far as the controller).
+    // leftstick it has. Sensitivities are percent (100: the view turns as far as the controller).
     GyroMode gyroMode = GyroMode::Off;
     std::string gyroButton = "misc3";
     int gyroSpeedX = 100, gyroSpeedY = 100;

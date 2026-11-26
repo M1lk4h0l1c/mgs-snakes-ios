@@ -6,12 +6,15 @@
 // HUD anchoring, cheats) are found again here one by one; Red Two's hle_game.cpp shows what each
 // needed there.
 #include "runtime.h"
+#include "cheat_list.h"
+#include "gyro.h"
 #include "settings.h"
 #include "table.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 namespace rt {
 
@@ -232,6 +235,7 @@ std::string gameStateText() {
 // (input.cpp), the codec on View (menu.cpp)
 bool s_inPlay = false;
 bool gameInPlay() { return s_inPlay; }
+bool s_inScene = false;  // a cutscene or event stage (demo*): the torture cheat works there too
 
 // The codec: XfbToTexture snapshots the frame on screen as it opens (its background), and it is
 // on screen until a frame draws the 3D scene again (it is all 2D; 30 retraces' grace for the
@@ -257,24 +261,47 @@ bool codecOpen() {
 // too; so is its grip time (+0x158, counting down while he hangs) and the magazine in hand.
 // Dolphin's code list for this game (GGSEA4.ini) names the same places. The stealth suit and the
 // bandana (the game's rewards for finishing it) are items 8 and 32: given while the cheat is on.
+// Pass the torture (pass_torture): Ocelot's torture drains the life Snake's LIFE bar shows, and he
+// dies when it runs out; he passes a round by holding out until it ends. With the cheat his life
+// is filled every retrace in cutscene and event stages as well as in play, so he holds out with no
+// button pressed (submitting is still the player's choice). Not seen working yet: no save near the
+// torture. The log names each stage it filled Snake's life in outside play.
 constexpr u32 kLife = 0x11E, kLifeMax = 0x120, kO2 = 0x122, kO2Max = 0x124, kAmmoInRecord = 0x2D4;
 constexpr u32 kActorLife = 0x5B2, kActorGrip = 0x158;
 constexpr int kWeapons = 22;  // weapon slots: M9 1, SOCOM 3, ... FAMAS 18, PSG1-T 19, book 21
 constexpr int kItemStealth = 8, kItemBandana = 32;
+// More of the record (Dolphin's code list names them): the grip level (s16), a radar field (s16:
+// 0 at each area's start, 2 from the user's hangar save; 0x7F17176C stores 1 there), and the
+// figures the end-of-game rank counts
+constexpr u32 kGripLevel = 0x154, kRadarBack = 0x13E, kGameTime = 0x160 /* u32 */, kSaves = 0x15E,
+              kContinues = 0x158, kKills = 0x16C, kRationsUsed = 0x15B8;
 
 inline s16 rd16s(u32 a) { return s16(rd16(a)); }
 
 void cheatsTick() {
     const settings::Settings& s = settings::get();
-    if (!s_inPlay ||
-        !(s.invincible || s.infiniteAmmo || s.infiniteO2 || s.infiniteGrip || s.noReload || s.stealthSuit || s.bandana))
-        return;
+    const bool sceneLife = s.passTorture && s_inScene;  // (outside play: only the torture cheat's life)
+    const bool any = s.invincible || s.passTorture || s.infiniteAmmo || s.infiniteO2 || s.infiniteGrip || s.noReload ||
+                     s.stealthSuit || s.bandana || s.cheatItems || s.cheatWeapons || s.palKey >= 0 || s.maxGrip ||
+                     s.radarAlert || s.rankLowTime || s.rankNoSaves || s.rankNoContinues || s.rank999Kills ||
+                     s.rankNoRations;
+    if (!(s_inPlay || sceneLife) || !any) return;
     static const u32 ammoPtr = gameSym("WeaponAmmoPtr"), ammoMaxPtr = gameSym("WeaponAmmoMaxPtr");
     if (!ammoPtr || !ammoMaxPtr) return;
     const u32 ammo = rd32(ammoPtr), ammoMax = rd32(ammoMaxPtr);
     // (only while the record is where the game keeps it: MEM1, the bss)
     if (!isMem1(ammo) || !isMem1(ammoMax) || ammo < 0x80000000u + kAmmoInRecord) return;
     const u32 rec = ammo - kAmmoInRecord;
+    // R2_GIVE_WEAPON=<slot> (tests, with a cheat on): Snake has that weapon (3: the SOCOM) - the
+    // weapon window with something in it
+    if (static const char* give = getenv("R2_GIVE_WEAPON"); give && *give) {
+        const int w = atoi(give);
+        if (w >= 0 && w < kWeapons && rd16s(ammo + 2 * w) < 0) {
+            const s16 most = rd16s(ammoMax + 2 * w);
+            wr16(ammo + 2 * w, u16(most > 0 ? most : 12));
+            logf("cheat", "test: weapon %d given (%d rounds, most %d)", w, rd16s(ammo + 2 * w), most);
+        }
+    }
     static bool told = false;
     if (!told) {
         told = true;
@@ -297,14 +324,26 @@ void cheatsTick() {
                  now[2], now[3], now[4]);
         }
     }
-    if (s.invincible) {
+    if (s.invincible || s.passTorture) {
         const s16 life = rd16s(rec + kLife), most = rd16s(rec + kLifeMax);
-        if (life > 0 && most > 0 && life < most) wr16(rec + kLife, u16(most));
-        if (actorOk && most > 0) {
+        if (life > 0 && most > 0 && life < most) {
+            wr16(rec + kLife, u16(most));
+            if (!s_inPlay) {  // (the torture cheat in a cutscene or event stage: once a stage)
+                static std::string told;
+                const std::string stage = stageName("StageSlotA");
+                if (stage != told) {
+                    told = stage;
+                    logf("cheat", "pass the torture: Snake's life filled in stage %s (%d of %d)", stage.c_str(), life, most);
+                }
+            }
+        }
+        // (the actor only in play: in a cutscene stage the pointer may still name a removed actor)
+        if (s_inPlay && actorOk && most > 0) {
             const s16 a = rd16s(actor + kActorLife);
             if (a > 0 && a < most) wr16(actor + kActorLife, u16(most));
         }
     }
+    if (!s_inPlay) return;  // (the rest only in play)
     if (s.infiniteO2) {
         const s16 o2 = rd16s(rec + kO2), most = rd16s(rec + kO2Max);
         if (o2 >= 0 && most > 0 && o2 < most) wr16(rec + kO2, u16(most));
@@ -337,7 +376,34 @@ void cheatsTick() {
     if (isMem1(items) && items == rec + 0x364) {  // (the item array right after the weapons')
         if (s.stealthSuit && rd16s(items + 2 * kItemStealth) < 1) wr16(items + 2 * kItemStealth, 1);
         if (s.bandana && rd16s(items + 2 * kItemBandana) < 1) wr16(items + 2 * kItemBandana, 1);
+        // Dolphin's codes (cheat_list.h): items kept at least at their count, the PAL key's form held
+        for (size_t i = 0; i < std::size(cheats::kItems); i++)
+            if (s.cheatItems >> i & 1) {
+                const auto& g = cheats::kItems[i];
+                if (rd16s(items + 2 * g.slot) < g.amount) wr16(items + 2 * g.slot, u16(g.amount));
+            }
+        if (s.palKey >= 0 && s.palKey <= 3 && rd16s(items + 2 * cheats::kItemPalKey) != s.palKey)
+            wr16(items + 2 * cheats::kItemPalKey, u16(s.palKey));
     }
+    // weapons given, their ammo kept at the most the game allows (the codes' own numbers where it has none)
+    for (size_t i = 0; i < std::size(cheats::kWeapons); i++)
+        if (s.cheatWeapons >> i & 1) {
+            const auto& g = cheats::kWeapons[i];
+            const s16 most = rd16s(ammoMax + 2 * g.slot), want = most > 1 ? most : s16(g.amount);
+            if (rd16s(ammo + 2 * g.slot) < want) wr16(ammo + 2 * g.slot, u16(want));
+        }
+    // The grip level (the pull-ups, up to 300) and the radar: Dolphin's "keep radar in alert mode"
+    // changes 0x7F17176C's store of 1 at the record + 0x13E to 0 (an instruction: recompiled here) -
+    // here a 1 there goes back to 0 at the next retrace. Not seen in an alert yet.
+    if (s.maxGrip && rd16s(rec + kGripLevel) < 300) wr16(rec + kGripLevel, 300);
+    if (s.radarAlert && rd16(rec + kRadarBack) == 1) wr16(rec + kRadarBack, 0);
+    // the end-of-game rank's figures (the codes' values): total time 160 retraces, saves 0,
+    // continues 0, kills 999, rations used 0
+    if (s.rankLowTime && rd32(rec + kGameTime) != 160) wr32(rec + kGameTime, 160);
+    if (s.rankNoSaves && rd16(rec + kSaves) != 0) wr16(rec + kSaves, 0);
+    if (s.rankNoContinues && rd16(rec + kContinues) != 0) wr16(rec + kContinues, 0);
+    if (s.rank999Kills && rd16(rec + kKills) != 999) wr16(rec + kKills, 999);
+    if (s.rankNoRations && rd16(rec + kRationsUsed) != 0) wr16(rec + kRationsUsed, 0);
 }
 
 // Every retrace (hw.cpp onVi): the cheats, and a [state] line whenever the area changes.
@@ -346,6 +412,17 @@ void gameStateTick() {
     static u32 n = 0;
     bootSkipTick();
     cheatsTick();
+    {  // gyro aiming and Invert Y: in first-person view only (firstPersonAim, below)
+        static bool was = false;
+        static int lines = 0;
+        const bool fp = firstPersonAim();
+        gyro::setFlight(fp);
+        if (fp != was && lines < 60) {
+            lines++;
+            logf("state", "first-person view %s%s", fp ? "on" : "off", lines == 60 ? " (no more of these lines)" : "");
+        }
+        was = fp;
+    }
     if (++n % 15) return;  // (four times a second is enough)
     codecOpen();  // (its "codec closed" line)
     // Widescreen HUD at the screen edges (the setting): in play and in cutscenes. Aurora moves 2D
@@ -358,6 +435,7 @@ void gameStateTick() {
         const std::string& cur = a.empty() ? b : a;
         const char* kind = stageKind(cur);
         s_inPlay = !strcmp(kind, "in play");
+        s_inScene = !strcmp(kind, "cutscene");
         gfx::setHudAnchoring(settings::get().hudEdges && (s_inPlay || !strcmp(kind, "cutscene")));
     }
     const std::string now = areaText();
@@ -429,6 +507,50 @@ void hle_DVDChangeDiskAsync(Ctx& c) {
     const u32 id = c.r[4];
     if (id) diWantDisc(int(rd8(id + 6)));  // (before the request: its first command stops the motor)
     orig(c);
+}
+
+// --- the crawl view's dark ring -----------------------------------------------------------------
+// When Snake crawls into a duct or a gap under a wall, the view goes to first person and the game
+// darkens the screen toward its edges: its 2D overlay pass (OverlayDraw, 0x7F2E43A4, a draw
+// callback registered at boot and called every frame; it also draws the radar's box and the
+// first-person tint and head shadow) then draws a ring of 2 x 32 black quads around the middle of
+// the screen with a white 8x8 texture, alpha 160 at the inner edge and 255 at the outer one,
+// orthographic in the game's 1/16 pixel units - a soft gradient at 4:3. In widescreen Aurora took
+// each quad for a HUD piece of its own: those out at the sides went to the screen's edges and the
+// rest stayed, and the ring fell apart into hard black shards with gaps (the user's recording,
+// 2026-11-26: "the black circle doesn't look right"). The pass is bracketed for the bridge
+// (gx_bridge.cpp ringQuad): the ring's quads go to Aurora as one full-screen layer (screen space:
+// stretched to the width as a whole, as the game sizes it to the 4:3 screen), or are dropped with
+// the setting crawl_shade off; the rest of the pass is drawn as before.
+static void gatherBp(u32 v) {
+    wr8(0xCC008000, 0x61);
+    wr32(0xCC008000, v);
+}
+void hle_OverlayDraw(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("OverlayDraw"));
+    if (!orig) fatal("hle_OverlayDraw: OverlayDraw is not hooked at its symbols.txt address");
+    const bool shown = settings::get().crawlShade;
+    static int logged = -1;
+    if (logged != int(shown)) {
+        logged = int(shown);
+        logf("wide", "crawl view's shade ring %s", shown ? "drawn as one layer" : "left out (setting crawl_shade)");
+    }
+    gatherBp(shown ? 0x7E5C5221 : 0x7E5C5231);
+    orig(c);
+    gatherBp(shown ? 0x7E5C5220 : 0x7E5C5230);
+}
+
+// --- first-person view: Invert Y and gyro aiming -----------------------------------------------
+// FirstPersonFlag (bss) is 1 while the view is Snake's own: Z / RB held, and the crawl view (found
+// by memory diffs in the holding cells). The look is the stick: up looks up, right turns right,
+// pitch and yaw at FirstPersonPitch / FirstPersonYaw. The crawl view is left out - there the stick
+// crawls ahead and turns - by its dark ring: the bridge notes the retrace the ring's bracket last held
+// draws (gfx::shadeRingSeenAt; also with the ring left out).
+bool firstPersonAim() {
+    static const u32 flag = gameSym("FirstPersonFlag");
+    if (!s_inPlay || !flag || codecOpen()) return false;
+    if (const u32 ring = gfx::shadeRingSeenAt(); ring && viRetraceCount() - ring < 10) return false;
+    return rd32(flag) == 1;
 }
 
 // Rogue Leader's passcode unlocks have no counterpart here: the menu lists none (state -1).

@@ -27,6 +27,8 @@
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include <xxhash.h>
+
+#include <atomic>
 #include <dolphin/gx/GXAurora.h>
 #include <dolphin/gx/GXCommandList.h>
 
@@ -653,6 +655,8 @@ void prepareTextures() {
                 if (it != s_tlutLoads.end())
                     promptTextNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0, (tlutReg >> 10) & 3,
                                           physPtr(it->second.addr, it->second.entries * 2), it->second.entries);
+            } else if (fmt == 14 && w == 330 && h == 14) {
+                promptTextNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0, 0, nullptr, 0);
             }
         }
         if (texdump::directory() && !s_copyDests.count(addr)) {  // R2_TEX_DUMP (tex_dump.cpp)
@@ -942,14 +946,44 @@ void sendProjection(float shiftX = 0.f, bool mirror = false, float axis = 0.f) {
 // inside it go to Aurora as screen space (GX_AURORA_SET_SCREEN_SPACE_2D).
 constexpr u8 kScreenSpaceMarker = 0x7E;
 constexpr u32 kScreenSpaceMagic = 0x5C5200;
-// hle_ReticleDraw's bracket (the flight reticle): every orthographic draw, the identity
-// projection included - the reticle's own (issue #10)
+// hle_OverlayDraw's bracket: the game's 2D overlay pass (the radar's box, the first-person tint
+// and head shadow, the crawl view's dark ring). Its ring quads (ringQuad) go to Aurora as screen
+// space - one layer stretched to the screen's width, not 64 HUD pieces laid out one by one - or
+// are dropped (kDropMagic: the setting crawl_shade off; the GX state they set still goes through).
+// The rest of the pass keeps the usual 2D treatment. (Red Two used this bracket value for its flight
+// reticle: every orthographic draw in screen space.)
 constexpr u32 kScreenSpaceAllMagic = 0x5C5220;
+constexpr u32 kDropMagic = 0x5C5230;
+bool s_dropWindow = false;
+bool s_ringDraw = false;  // the draw being sent is one of the ring's quads
+// The ring is drawn only in the crawl view: the retrace a bracket last held ring quads
+// (hle_game.cpp firstPersonAim: no Invert Y or gyro aiming while crawling)
+u32 s_ringDraws = 0;
+std::atomic<u32> s_ringSeenAt{0};
 bool s_screenSpaceWindow = false, s_screenSpaceAllWindow = false, s_screenSpaceSent = false;
+
+// One of the crawl view's ring quads (in hle_OverlayDraw's bracket): a single GX quad of the
+// overlay pass's format (s16 x y, RGBA8 color, s16 texture coordinates: VCD 0x2200 / 1), black at
+// all four corners, its first two (the inner edge) at one alpha and its last two (the outer edge)
+// at a higher one - the ring's two bands fade 0 -> 160 and 160 -> 255 (the vent's dump). The
+// radar's box, the first-person tint and head shadow are not drawn like that.
+bool ringQuad(const u8* p, u32 len) {
+    if ((p[0] & 0xF8) != 0x80 || be16(p + 1) != 4 || s_vcdLo != 0x2200 || (s_vcdHi & 0xFFFF) != 1) return false;
+    const u32 A = s_vatA[p[0] & 7];
+    if ((A & 1) || ((A >> 1) & 7) != 3 || ((A >> 14) & 7) != 5 || len != 3 + 4 * 12) return false;
+    u8 a[4];
+    for (u32 i = 0; i < 4; i++) {
+        const u8* c = p + 3 + i * 12 + 4;
+        if (c[0] || c[1] || c[2]) return false;
+        a[i] = c[3];
+    }
+    return a[0] == a[1] && a[2] == a[3] && ((a[0] == 0x00 && a[2] == 0xA0) || (a[0] == 0xA0 && a[2] == 0xFF));
+}
+constexpr u32 kRingQuadsMin = 16;  // ring quads in one pass: the crawl view (it draws 64)
 
 void screenSpace2D() {
     const bool ortho = s_projKnown && s_xfProj[6] != 0;
-    const bool want = ortho && ((s_screenSpaceWindow && asFloat(s_xfProj[0]) != 1.f) || s_screenSpaceAllWindow);
+    const bool want = ortho && ((s_screenSpaceWindow && asFloat(s_xfProj[0]) != 1.f) || s_ringDraw);
     if (want == s_screenSpaceSent) return;
     s_screenSpaceSent = want;
     static int logs = 0;
@@ -1570,6 +1604,9 @@ void onCommand(const u8* p, u32 len) {
         if (cinematicSkip()) return;
         if (skipDraw(op)) [[unlikely]]
             return;
+        s_ringDraw = (s_dropWindow || s_screenSpaceAllWindow) && ringQuad(p, len);
+        if (s_ringDraw) s_ringDraws++;
+        if (s_ringDraw && s_dropWindow) return;  // (hle_OverlayDraw: the crawl view's ring left out)
         if (s_seamPending && !isTileDraw()) seamBlend();  // the background is complete
         screenSpace2D();
         fillScreen();
@@ -1638,8 +1675,23 @@ void onCommand(const u8* p, u32 len) {
             s_screenSpaceWindow = raw & 1;  // hle_TargetingPass's bracket: not for the GPU (and
             return;                         // a pending BP mask stays for the game's next write)
         }
-        if (reg == kScreenSpaceMarker && (raw & 0xFFFFFE) == kScreenSpaceAllMagic) {
-            s_screenSpaceAllWindow = raw & 1;  // hle_ReticleDraw's bracket
+        if (reg == kScreenSpaceMarker && ((raw & 0xFFFFFE) == kScreenSpaceAllMagic || (raw & 0xFFFFFE) == kDropMagic)) {
+            // hle_OverlayDraw's bracket (drop: the ring off)
+            const bool drop = (raw & 0xFFFFFE) == kDropMagic;
+            (drop ? s_dropWindow : s_screenSpaceAllWindow) = raw & 1;
+            if (!(raw & 1)) {
+                if (s_ringDraws && s_ringDraws < kRingQuadsMin) {
+                    static int odd = 0;
+                    if (odd < 3 && ++odd) logf("gfx", "overlay pass: %u ring-like quads (not the crawl view's ring)", s_ringDraws);
+                }
+                if (s_ringDraws >= kRingQuadsMin) {
+                    static int logs = 0;
+                    if (logs < 3 && ++logs)
+                        logf("gfx", "crawl view's ring: %u draws (%s)", s_ringDraws, drop ? "left out" : "one layer");
+                    s_ringSeenAt.store(std::max(viRetraceCount(), 1u), std::memory_order_relaxed);
+                }
+                s_ringDraws = 0;
+            }
             return;
         }
         if (reg == kScreenSpaceMarker && (raw & 0xFFFFFE) == kFillMagic) {
@@ -2070,6 +2122,7 @@ bool snapshotFrameToTexture(u32 addr, u32 w, u32 h) {
 }
 
 u32 xfbLines() { return s_xfbLines; }
+u32 shadeRingSeenAt() { return s_ringSeenAt.load(std::memory_order_relaxed); }
 
 }  // namespace rt::gfx
 

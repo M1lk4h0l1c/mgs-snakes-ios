@@ -34,6 +34,8 @@
 #include <SDL3/SDL_filesystem.h>
 
 #include <algorithm>
+#include <iterator>
+#include <type_traits>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -54,6 +56,7 @@
 #include "../gyro.h"
 #include "../runtime.h"
 #include "../savestate.h"
+#include "../cheat_list.h"
 #include "../settings.h"
 
 namespace rt::gfx {
@@ -800,7 +803,7 @@ void stickMeter(bool mainStick) {
 }
 
 // Port 1's triggers, like Dolphin's controller page: how far each is pulled, where it clicks (the
-// tick; none when the bumpers have the clicks), the click lighting up, and what the game gets
+// tick), the click lighting up, and what the game gets
 // (its PADClamp reads 30 and less as nothing and 170 as all: (v - 30) / 140).
 void triggerMeter() {
     static input::TriggerView v{};
@@ -820,7 +823,7 @@ void triggerMeter() {
             const float t[2] = {l, r};
             for (int i = 0; i < 2; i++) {
                 v.travel[i] = t[i];
-                v.clickAt[i] = settings::get().bumperClicks ? 0.f : 0.95f;
+                v.clickAt[i] = 0.95f;
                 v.click[i] = v.clickAt[i] > 0.f && t[i] >= v.clickAt[i];
                 const float full = v.clickAt[i] > 0.f ? v.clickAt[i] : 1.f;
                 v.analog[i] = v.click[i] ? 180 : t[i] <= 0.04f ? 0 : u8(std::lround(30.f + (t[i] - 0.04f) / (full - 0.04f) * 140.f));
@@ -1193,6 +1196,10 @@ void pageDisplay(settings::Settings& s) {
         s_changed = s_display = true;
     if (toggleRow("HUD at screen edges", s.hudEdges, "Widescreen: the radar and other HUD pieces sit at the edges of the screen."))
         s_changed = true;
+    if (toggleRow("Crawl view shadow", s.crawlShade,
+                  "Crawling into a duct or under a wall, the game darkens the first-person view toward the edges of "
+                  "the screen with a soft ring. Off: the view stays clear."))
+        s_changed = true;
     if (toggleRow("Fill menu backgrounds", s.tileMenus,
                   "Widescreen: the menus' panel backgrounds repeat into the sides of the screen."))
         s_changed = true;
@@ -1226,6 +1233,11 @@ void pageGameplay(settings::Settings& s) {
     if (toggleRow("Skip intro logos", s.skipLogos,
                   "The game starts on the title screen: the logos and the intro movie are skipped. The memory card "
                   "check still asks if your card needs it. (Start skips cutscenes in the game itself.)"))
+        s_changed = true;
+    if (toggleRow("Remove letterbox", s.noLetterbox,
+                  "Cutscenes and the game's event cameras fill the screen: the black bars above and below are left "
+                  "out and the whole picture shows (the game draws it all behind them). Subtitles then sit over the "
+                  "picture."))
         s_changed = true;
 }
 
@@ -1268,6 +1280,10 @@ void pageCheats(settings::Settings& s) {
                   "Snake's life is filled again right after every hit. A fall or a scripted death still ends the "
                   "game."))
         s_changed = true;
+    if (toggleRow("Pass the torture", s.passTorture,
+                  "Ocelot's torture: Snake's life stays full, so he holds out to the end of each round without a "
+                  "button pressed (do not submit). It keeps his life full in every scene and fight while on."))
+        s_changed = true;
     if (toggleRow("Infinite ammo", s.infiniteAmmo,
                   "Every weapon Snake has stays at the most ammo it can hold (reloading a magazine still takes "
                   "its time)."))
@@ -1278,6 +1294,42 @@ void pageCheats(settings::Settings& s) {
         s_changed = true;
     if (toggleRow("No reload", s.noReload, "The magazine of the weapon in hand stays full."))
         s_changed = true;
+    if (toggleRow("Max grip level", s.maxGrip,
+                  "Snake's grip is at its highest level (as after all the pull-ups): he hangs on the longest."))
+        s_changed = true;
+    if (toggleRow("Radar in alert mode", s.radarAlert,
+                  "As Dolphin's \"keep radar in alert mode\" code: the radar stays as it is during an alert."))
+        s_changed = true;
+    // Dolphin's codes for this game, built in (cheat_list.h; hle_game.cpp cheatsTick)
+    const auto bitRow = [](const char* label, auto& bits, size_t i, const char* help) {
+        using T = std::remove_reference_t<decltype(bits)>;
+        bool on = (bits >> i) & 1;
+        if (toggleRow(label, on, help)) {
+            bits = on ? T(bits | (T(1) << i)) : T(bits & ~(T(1) << i));
+            s_changed = true;
+        }
+    };
+    const auto allRow = [](const char* label, auto& bits, size_t n, const char* help) {
+        using T = std::remove_reference_t<decltype(bits)>;
+        const T all = n >= sizeof(T) * 8 ? T(~T(0)) : T((T(1) << n) - 1);
+        const bool full = (bits & all) == all;
+        if (buttonRow(label, full ? "ALL OFF" : "ALL ON", help)) {
+            bits = full ? T(0) : all;
+            s_changed = true;
+        }
+    };
+    char help[192];
+    heading("WEAPONS");
+    allRow("Every weapon", s.cheatWeapons, std::size(cheats::kWeapons), "Turns every weapon below on or off.");
+    for (size_t i = 0; i < std::size(cheats::kWeapons); i++) {
+        const auto& g = cheats::kWeapons[i];
+        snprintf(help, sizeof help,
+                 "Snake gets this weapon, its ammo kept at the most it holds (%d). Turning this off leaves it "
+                 "with him.",
+                 g.amount);
+        bitRow(g.label, s.cheatWeapons, i, help);
+    }
+    heading("ITEMS");
     if (toggleRow("Stealth suit", s.stealthSuit,
                   "Snake gets the stealth suit, the game's reward for finishing it: guards cannot see him while it is "
                   "equipped. Turning this off leaves it with him (and in a save made meanwhile)."))
@@ -1286,10 +1338,47 @@ void pageCheats(settings::Settings& s) {
                   "Snake gets the bandana, the game's other reward for finishing it: infinite ammo while it is "
                   "equipped. Turning this off leaves it with him (and in a save made meanwhile)."))
         s_changed = true;
+    allRow("Every item", s.cheatItems, std::size(cheats::kItems), "Turns every item below on or off.");
+    for (size_t i = 0; i < std::size(cheats::kItems); i++) {
+        const auto& g = cheats::kItems[i];
+        if (g.amount > 1 && g.slot == 18)
+            snprintf(help, sizeof help, "Snake gets a level 99 keycard: every locked door opens.");
+        else if (g.amount > 1)
+            snprintf(help, sizeof help, "Snake gets %d of these and never runs out.", g.amount);
+        else
+            snprintf(help, sizeof help, "Snake gets this item. Turning this off leaves it with him.");
+        bitRow(g.label, s.cheatItems, i, help);
+    }
+    {
+        const bool sel = rowBegin("PAL key", "The card key that changes with the temperature: held in the form chosen "
+                                             "here (warm yellow, cold blue, hot red), or none. As the game has it: no "
+                                             "change.");
+        static const char* const kNames[] = {"AS THE GAME HAS IT", "NONE", "WARM (YELLOW)", "COLD (BLUE)", "HOT (RED)"};
+        const int cur = std::clamp(s.palKey, -1, 3) + 1;
+        const int next = choiceStep(cur, 5, selector("palkey", kNames[cur], cur > 0, cur < 4, sel), sel);
+        if (next != cur) {
+            s.palKey = next - 1;
+            s_changed = true;
+        }
+    }
+    heading("RANK");
+    if (toggleRow("Low total game time", s.rankLowTime,
+                  "The play time the game counts for its end-of-game rank (and shows on saves) stays at a few "
+                  "seconds."))
+        s_changed = true;
+    if (toggleRow("Saved 0 times", s.rankNoSaves, "The rank's count of saves stays at 0."))
+        s_changed = true;
+    if (toggleRow("Continued 0 times", s.rankNoContinues, "The rank's count of continues stays at 0."))
+        s_changed = true;
+    if (toggleRow("999 kills", s.rank999Kills, "The rank's count of enemies killed is 999."))
+        s_changed = true;
+    if (toggleRow("0 rations used", s.rankNoRations, "The rank's count of rations used stays at 0."))
+        s_changed = true;
     ImGui::Dummy(ImVec2(0, 6.f * s_ui));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kDim));
-    ImGui::TextWrapped("Dolphin's codes for this game work too (MODS page: import them from Dolphin), except the "
-                       "ones that change the game's instructions, such as keeping the radar in alert mode.");
+    ImGui::TextWrapped("These are the codes Dolphin lists for this game. Other Gecko and Action Replay codes work "
+                       "through the MODS page (import them from Dolphin), except ones that change the game's "
+                       "instructions.");
     ImGui::PopStyleColor();
 }
 
@@ -2354,6 +2443,10 @@ void pageControls() {
                        "zero at its edge). Raise it if Snake drifts with the stick let go.",
                        0, 50, 1))
             s_changed = true;
+        if (toggleRow("Invert Y axis", st.invertY,
+                      "First-person view (RB held, or the GameCube Z button): stick up looks down and down looks up. "
+                      "Walking, crawling and menus keep up = up. (Gyro aiming has its own Invert setting.)"))
+            s_changed = true;
         stickMeter(true);
     }
     heading("C-STICK");
@@ -2371,19 +2464,14 @@ void pageControls() {
             s_changed = true;
         stickMeter(false);
     }
-    heading("TRIGGERS");
-    if (toggleRow("Trigger clicks on LB / RB", settings::get().bumperClicks,
-                  "A GameCube trigger clicks at the end of its pull; the game also opens the item (L) and weapon (R) "
-                  "windows from the pull alone. On: LB / RB click as L / R, the triggers count over their whole pull "
-                  "with no click to reach, and first person view (Z) moves from RB to the right stick click. "
-                  "Changes the controller's bindings below."))
-        s_changed = true;
+    heading("TRIGGERS");  // (LT items, RT weapons: the pull and the click; never the bumpers)
     triggerMeter();
     heading("ON-SCREEN BUTTONS");
     {
         settings::Settings& st = settings::get();
         const bool sel = rowBegin("Button prompts", "The buttons the game shows in its prompts (the button each GameCube "
-                                                    "button is bound to): Automatic shows PlayStation symbols with a "
+                                                    "button is bound to; with the MGS2 layout an incoming call shows "
+                                                    "View or Create): Automatic shows PlayStation symbols with a "
                                                     "PlayStation controller and Xbox buttons otherwise; or the original GameCube ones.");
         static const char* const kNames[] = {"AUTOMATIC", "XBOX", "PLAYSTATION", "GAMECUBE"};
         constexpr int n = int(settings::ButtonPrompts::Count);
@@ -2400,8 +2488,8 @@ void pageControls() {
     {
         settings::Settings& st = settings::get();
         const std::string pad = gyro::controllerName();
-        std::string help = "Turn and tilt the controller to aim, on top of the stick (menus, the pause "
-                           "screen and cutscenes are left alone). ";
+        std::string help = "Turn and tilt the controller to look around and aim in first-person view (RB held, or the "
+                           "GameCube Z button), on top of the stick. Walking, crawling, menus and cutscenes are left alone. ";
         help += pad.empty() ? "No controller with a gyro found (a Steam Deck, DualSense, DualShock 4 or Switch Pro "
                               "Controller has one; Xbox controllers do not). Steam Input hides it: turn Steam Input off "
                               "for Twin Snakes Recomp (Properties > Controller)."
@@ -2412,7 +2500,7 @@ void pageControls() {
         settings::Settings& st = settings::get();
         const bool sel = rowBegin("Gyro button", "The button for While held, Button toggles and Off while held, from those "
                                                  "the gyro's controller has. Touches keep the gyro on while a finger rests: "
-                                                 "the Steam Deck's left stick touch (the stick you fly with), a DualSense's "
+                                                 "the Steam Deck's left stick touch (the stick you look around with), a DualSense's "
                                                  "or DualShock 4's touchpad.");
         // the buttons the controller has (all of them while none is found), in kButtons' order
         const u32 avail = gyro::availableButtons();
@@ -2432,14 +2520,14 @@ void pageControls() {
         }
     }
     if (gyroSpeedRow("Gyro turning", settings::get().gyroSpeedX,
-                     "How far the aim turns left / right for a turn of the controller: 100% as far as the controller "
-                     "(up to the game's own limit)."))
+                     "How far the view turns left / right for a turn of the controller: 100% as far as the controller "
+                     "(up to the game's own limit, about 200 degrees a second)."))
         s_changed = true;
     if (gyroSpeedRow("Gyro pitch", settings::get().gyroSpeedY,
-                     "How far the nose goes up / down for a tilt of the controller: 100% as far as the controller."))
+                     "How far the view goes up / down for a tilt of the controller: 100% as far as the controller."))
         s_changed = true;
     if (toggleRow("Invert gyro pitch", settings::get().gyroInvertY,
-                  "Off: tilting the top of the controller toward you raises the nose. On: it lowers it."))
+                  "Off: tilting the top of the controller toward you looks up. On: it looks down."))
         s_changed = true;
     heading("SAVE STATES");
     {
@@ -3019,6 +3107,17 @@ void hudFrameEnd(bool world) {
     static bool last = false;
     const bool on = s_hudWanted && world;
     if (on != last) AuroraSetHudAnchoring(last = on);
+    // The item window (L held) and the weapon window (R held) in play: laid out in the 4:3 frame
+    // from its left / right edge - the list there, the description panel, LIFE and EQUIP next to
+    // it - so in widescreen the whole window goes to that edge (Aurora's HUD window side), not just
+    // the list.
+    static int lastSide = 0;
+    const int side = on && gameInPlay() ? input::hudWindowSide() : 0;
+    if (side != lastSide) AuroraSetHudWindowSide(lastSide = side);
+    // Remove letterbox (the setting): the bars of cutscenes and event cameras left out
+    static int lastBars = -1;
+    const int bars = settings::get().noLetterbox ? 1 : 0;
+    if (bars != lastBars) AuroraSetNoLetterbox((lastBars = bars) != 0);
 }
 
 // Perspective aspects the game's cameras were widened to (hle_CameraSetup): Aurora shows those
