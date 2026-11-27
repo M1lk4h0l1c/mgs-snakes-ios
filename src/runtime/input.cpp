@@ -425,15 +425,20 @@ void stickTest(const PADStatus& p1) {  // JoystickAccess held
 // turn rate - was a tenth of the stick's travel. Now the travel past the deadzone is the game's
 // range (15 put back in front, full at full), and the rate follows the stick by settings
 // stick_curve: Smooth (deflection^1.5), Linear, or the game's own curve (GameCube).
+// The response model is The Twin Snakes' (measured in first-person view, gyro.cpp): the view turns
+// in proportion to the clamped stick up to 80% of it, then at its most (200 deg/s). (Rogue
+// Leader's, above, was what Smooth and Linear used here before: partial pushes reached the game
+// larger than meant - 50% of the stick as 83%.) A full stick stays full for both, so Snake
+// still runs.
 constexpr int kStickDead = 15, kStickMax = 72, kStickXY = 40;
 constexpr int kSubMax = 59, kSubXY = 31;  // the C-stick's (the SDK's ClampRegion, read from the game's copy)
-float gameStickResponse(float g) {  // the craft's rate (fraction of its maximum) for a stick fraction
+float gameStickResponse(float g) {  // the view's turn rate (fraction of its most) for a stick fraction
     const float a = std::min(std::fabs(g), 1.f);
-    return std::copysign(a <= 0.8f ? a * 0.5f : 0.4f + (a - 0.8f) * 3.f, g);
+    return std::copysign(std::min(a / 0.8f, 1.f), g);
 }
 float gameStickInverse(float r) {
     const float a = std::min(std::fabs(r), 1.f);
-    return std::copysign(a <= 0.4f ? a * 2.f : 0.8f + (a - 0.4f) / 3.f, r);
+    return std::copysign(a >= 0.999f ? 1.f : a * 0.8f, r);  // (full stays full)
 }
 void gameStickClamp(int& x, int& y, int max = kStickMax, int xy = kStickXY) {  // the SDK's ClampStick
     const int sx = x < 0 ? -1 : 1, sy = y < 0 ? -1 : 1;

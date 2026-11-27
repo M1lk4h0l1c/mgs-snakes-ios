@@ -189,6 +189,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/savestate.cpp
     src/runtime/hotkeys.cpp
     src/runtime/achievements.cpp
+    src/runtime/ra_web_login.cpp
     src/runtime/http.cpp
     src/runtime/update.cpp)
 if(ANDROID)
@@ -239,7 +240,7 @@ target_compile_options(mgs_snakes PRIVATE ${_r2_arch} ${_r2_fp})
 target_link_libraries(mgs_snakes PRIVATE r2game aurora::core aurora::gx aurora::vi aurora::pad xxHash::xxhash zstd::libzstd
     rcheevos PNG::PNG nlohmann_json::nlohmann_json)
 if(WIN32)
-    target_link_libraries(mgs_snakes PRIVATE winmm dbghelp winhttp dxgi ZLIB::ZLIB)
+    target_link_libraries(mgs_snakes PRIVATE winmm dbghelp winhttp ws2_32 dxgi ZLIB::ZLIB)
 elseif(ANDROID)
     # Android: position-independent (save states then load only within a session: the system
     # puts the library anywhere), no stack protector (as the generated code), segments aligned

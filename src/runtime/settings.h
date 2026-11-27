@@ -26,10 +26,10 @@ inline constexpr float kMaxAspect = 32.f / 9.f;
 // older xbox_buttons=1/0 reads as auto / gamecube).
 enum class ButtonPrompts : int { Auto = 0, Xbox, PlayStation, GameCube, Count };
 
-// How the craft's turn and pitch rate follow the control stick (input.cpp mainStickToGame):
-// Smooth grows with the deflection to the power 1.5, Linear in proportion, GameCube is the game's
-// own curve (half rate up to 80% of the stick, then three times as steep). settings.ini:
-// stick_curve=smooth|linear|gamecube
+// How the view's turn rate in first person follows the control stick (input.cpp mainStickToGame):
+// GameCube passes the stick to the game as it is (its own response: in proportion up to 80% of the
+// stick, then full speed), Linear spreads that over the whole stick, Smooth grows with the
+// deflection to the power 1.5. settings.ini: stick_curve=smooth|linear|gamecube
 enum class StickCurve : int { Smooth = 0, Linear, GameCube, Count };
 
 // Sound output (audio.cpp): Auto follows the default device's channels (the system's speaker
@@ -135,7 +135,7 @@ struct Settings {
     int cStickDeadzone = 15;     // 0..50
     int cStickSensitivity = 100;  // 25..200
     int stickSensitivity = 100;  // 25..200
-    StickCurve stickCurve = StickCurve::Smooth;
+    StickCurve stickCurve = StickCurve::GameCube;  // the game's own response (the user's call, 2026-11-26)
     // First-person view (Z / RB held): stick up looks down and down looks up (Red Two's Invert Y,
     // its issue #59). Not in the crawl view, where up crawls ahead (input.cpp poll).
     bool invertY = false;

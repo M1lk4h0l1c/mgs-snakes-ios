@@ -231,8 +231,11 @@ bool padTest() {
     return on;
 }
 
-enum Section { Display, Gameplay, Audio, Controls, Cheats, Achievements, Mods, SectionCount };
-const char* const kSectionNames[SectionCount] = {"DISPLAY", "GAMEPLAY", "AUDIO", "CONTROLS", "CHEATS", "ACHIEVEMENTS", "MODS"};
+// GAME first (the user, 2026-11-26): start / reset, the discs, updates, quit - the top of DISPLAY
+// before - and the gameplay settings (the GAMEPLAY tab before). DISPLAY keeps the screen and
+// performance. R2_MENU_SECTION: GAME 0, DISPLAY 1, AUDIO 2, CONTROLS 3, CHEATS 4, ACHIEVEMENTS 5, MODS 6.
+enum Section { Game, Display, Audio, Controls, Cheats, Achievements, Mods, SectionCount };
+const char* const kSectionNames[SectionCount] = {"GAME", "DISPLAY", "AUDIO", "CONTROLS", "CHEATS", "ACHIEVEMENTS", "MODS"};
 int s_section = 0;
 int s_rowSel[SectionCount] = {};    // each page's selected row
 int s_rowCount[SectionCount] = {};  // the rows each page had when it was last drawn
@@ -581,6 +584,30 @@ const char* s_help = nullptr;  // the selected row's description
 
 void bodyFont(float px) { ImGui::SetWindowFontScale(px / kFontPx); }
 
+// The room a row's label has before the value column (rows draw their labels 20 px in).
+float labelRoom() { return s_valueX - (ImGui::GetCursorPosX() + 20.f * s_ui) - 14.f * s_ui; }
+bool labelTooLong(const char* text) {
+    const float room = labelRoom();
+    return room > 0.f && ImGui::CalcTextSize(text).x > room;
+}
+
+// A label too long for its column ends in "..." at the column's edge instead of running under the
+// value (RetroAchievements' long names: "We're on an Express Elevator to Hell, Going Down!"). Whole
+// UTF-8 characters are dropped.
+const char* fitLabel(const char* text, std::string& buf) {
+    const float room = labelRoom();
+    if (room <= 0.f || ImGui::CalcTextSize(text).x <= room) return text;
+    buf = text;
+    const float dots = ImGui::CalcTextSize("...").x;
+    while (!buf.empty() && ImGui::CalcTextSize(buf.c_str()).x + dots > room) {
+        while (!buf.empty() && (static_cast<unsigned char>(buf.back()) & 0xC0) == 0x80) buf.pop_back();
+        if (!buf.empty()) buf.pop_back();
+    }
+    while (!buf.empty() && (buf.back() == ' ' || buf.back() == ',')) buf.pop_back();
+    buf += "...";
+    return buf.c_str();
+}
+
 bool rowBegin(const char* text, const char* help) {
     const int idx = s_row++;
     int& selRow = s_rowSel[s_section];
@@ -605,10 +632,12 @@ bool rowBegin(const char* text, const char* help) {
             else ImGui::ScrollToRect(ImGui::GetCurrentWindow(), ImRect(a, b), ImGuiScrollFlags_KeepVisibleEdgeY);
         }
     }
+    static std::string fitted;
+    const char* label = fitLabel(text, fitted);  // (measured from the row's start, before the move in)
     ImGui::SetCursorScreenPos(ImVec2(p.x + 20.f * s_ui, p.y));
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, sel ? vec(kGold) : vec(kText));
-    ImGui::TextUnformatted(text);
+    ImGui::TextUnformatted(label);
     ImGui::PopStyleColor();
     ImGui::SameLine(s_valueX);
     return sel;
@@ -1094,7 +1123,7 @@ void updatePoll() {
     }
 }
 
-void pageDisplay(settings::Settings& s) {
+void pageGame(settings::Settings& s) {
     if (discBrowserShown()) {
         pageBrowse(s);
         return;
@@ -1157,6 +1186,27 @@ void pageDisplay(settings::Settings& s) {
         logf("menu", "quit to desktop");
         quitToDesktop();
     }
+    heading("GAMEPLAY");
+    if (toggleRow("Fast loading", s.fastDisc,
+                  "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner."))
+        s_changed = true;
+    if (toggleRow("Vent silhouette", s.crawlShade,
+                  "Crawling into a vent or under a wall, the game darkens the first-person view toward the edges of "
+                  "the screen with a soft dark ring. Off: the ring is removed and the view stays clear."))
+        s_changed = true;
+    heading("CINEMATICS");
+    if (toggleRow("Skip intro logos", s.skipLogos,
+                  "The game starts on the title screen: the logos and the intro movie are skipped. The memory card "
+                  "check still asks if your card needs it. (Start skips cutscenes in the game itself.)"))
+        s_changed = true;
+    if (toggleRow("Remove letterbox", s.noLetterbox,
+                  "Cutscenes and the game's event cameras fill the screen: the black bars above and below are left "
+                  "out and the whole picture shows (the game draws it all behind them). Subtitles then sit over the "
+                  "picture."))
+        s_changed = true;
+}
+
+void pageDisplay(settings::Settings& s) {
     heading("SCREEN");
     if (toggleRow("Fullscreen", s.fullscreen, "Also F11 or Alt+Enter.")) s_changed = s_display = true;
     if (enumRow("Internal resolution", s.resolution, settings::resolutionName,
@@ -1196,10 +1246,6 @@ void pageDisplay(settings::Settings& s) {
         s_changed = s_display = true;
     if (toggleRow("HUD at screen edges", s.hudEdges, "Widescreen: the radar and other HUD pieces sit at the edges of the screen."))
         s_changed = true;
-    if (toggleRow("Crawl view shadow", s.crawlShade,
-                  "Crawling into a duct or under a wall, the game darkens the first-person view toward the edges of "
-                  "the screen with a soft ring. Off: the view stays clear."))
-        s_changed = true;
     if (toggleRow("Fill menu backgrounds", s.tileMenus,
                   "Widescreen: the menus' panel backgrounds repeat into the sides of the screen."))
         s_changed = true;
@@ -1222,23 +1268,6 @@ void pageDisplay(settings::Settings& s) {
                   "A shader seen for the first time is drawn with a generic one while it compiles: no pop-in, but more "
                   "GPU work."))
         s_changed = s_display = true;
-}
-
-void pageGameplay(settings::Settings& s) {
-    heading("LOADING");
-    if (toggleRow("Fast loading", s.fastDisc,
-                  "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner."))
-        s_changed = true;
-    heading("CINEMATICS");
-    if (toggleRow("Skip intro logos", s.skipLogos,
-                  "The game starts on the title screen: the logos and the intro movie are skipped. The memory card "
-                  "check still asks if your card needs it. (Start skips cutscenes in the game itself.)"))
-        s_changed = true;
-    if (toggleRow("Remove letterbox", s.noLetterbox,
-                  "Cutscenes and the game's event cameras fill the screen: the black bars above and below are left "
-                  "out and the whole picture shows (the game draws it all behind them). Subtitles then sit over the "
-                  "picture."))
-        s_changed = true;
 }
 
 const char* speakersLabel(settings::Speakers sp) {
@@ -1470,6 +1499,34 @@ void pageAchievements(settings::Settings& s) {
             s_raUser = s.raUser;
             s_raUserInit = true;
         }
+#ifndef __ANDROID__
+        {
+            // ra_web_login.cpp (Red Two's): the same login on a page in the browser, where a password
+            // manager or the browser's own can fill it in (and offers it again: the page keeps its address)
+            const bool web = ra::webLoginRunning();
+            if (buttonRow("Log in in your browser", web ? "OPEN THE PAGE AGAIN" : "OPEN BROWSER",
+                          web ? "Waiting for you to sign in on the page Twin Snakes Recomp opened in your browser (it "
+                                "stays open for 10 minutes). This button opens it again."
+                              : "Opens a sign-in page in your web browser: your password manager or browser can fill in "
+                                "your retroachievements.org name and password there, and save them for next time. The "
+                                "page comes from Twin Snakes Recomp on this computer; it keeps only the login token. (On "
+                                "a Steam Deck in Game Mode, type them below instead.)",
+                          kAmber)) {
+                std::string url, err;
+                if (ra::webLoginStart(url, err)) {
+                    if (!s.achievements) {
+                        s.achievements = true;  // (signing in means using them)
+                        ra::setEnabled(true);
+                        s_changed = true;
+                    }
+                    openUrl(url);
+                    s_raNote = "Sign in on the page in your browser.";
+                } else {
+                    s_raNote = err;
+                }
+            }
+        }
+#endif
         textRow("Username", s_raUser, false, "Your retroachievements.org user name.");
         textRow("Password", s_raPassword, true,
                 "Only sent to log in: Twin Snakes Recomp keeps the login token the server answers with, never the password.");
@@ -1496,6 +1553,7 @@ void pageAchievements(settings::Settings& s) {
             s_changed = false;  // (saved by the import)
         }
     } else {
+        s_raNote.clear();  // (logged in: the Account row says it)
         char b[160];
         snprintf(b, sizeof b, "%s  (%u points)", st.user.c_str(), st.score);
         infoRow("Account", b, "The retroachievements.org account unlocks go to (softcore points).");
@@ -1524,9 +1582,22 @@ void pageAchievements(settings::Settings& s) {
     char sum[160];
     snprintf(sum, sizeof sum, "%u of %u unlocked, %u of %u points", st.unlocked, st.total, st.points, st.pointsTotal);
     infoRow("Progress", sum, st.game.c_str());
+    // The list's badge and points sit at the panel's right edge: the names (some long) get most of
+    // the width, and fitLabel cuts only what still does not fit.
+    const float savedValueX = s_valueX;
+    {
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        const float valueW = ImGui::GetFrameHeight() + ImGui::CalcTextSize("UNLOCKED  -  100 POINTS").x + 24.f * s_ui;
+        s_valueX = std::max(savedValueX, right - valueW);
+    }
+    struct Restore {
+        float v;
+        ~Restore() { s_valueX = v; }
+    } restore{savedValueX};
     for (const ra::Achievement& a : ra::achievements()) {
         static std::string help;
-        help = a.description;
+        // (a name cut short in the list is whole in the help line)
+        help = labelTooLong(a.title.c_str()) ? a.title + ": " + a.description : a.description;
         const bool sel = rowBegin(a.title.c_str(), help.c_str());
         const float h = ImGui::GetFrameHeight();
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1869,21 +1940,21 @@ std::string discFolder(int slot) {
 
 void discPageOpen() {
     if (s_discPage) return;
-    s_discReturnRow = s_rowSel[Display];
+    s_discReturnRow = s_rowSel[Game];
     s_discPage = true;
     s_discError.clear();
     s_discInfo.clear();
     s_discEdit = s_discPath;
     s_disc2Edit = discSecond().path;
-    s_rowSel[Display] = 0;
+    s_rowSel[Game] = 0;
     s_scrollToSel = true;
-    s_section = Display;
+    s_section = Game;
 }
 
 void discPageClose() {
     s_discPage = false;
     s_browseLeft = true;  // (DISPLAY's own rows again next frame)
-    s_rowSel[Display] = s_discReturnRow;
+    s_rowSel[Game] = s_discReturnRow;
     s_scrollToSel = true;
 }
 
@@ -1946,7 +2017,7 @@ bool discPick(const std::string& path, int slot) {
                      std::to_string(number + 1) + "." + (s_discInfo.empty() ? "" : " " + s_discInfo);
     s_discEdit = s_discPath;
     s_disc2Edit = discSecond().path;
-    if (s_launcher && discReady()) s_rowSel[Display] = 0;  // (Start game, at the top of the disc page)
+    if (s_launcher && discReady()) s_rowSel[Game] = 0;  // (Start game, at the top of the disc page)
     return true;
 }
 bool discChoose(const std::string& path) { return discPick(path, 0); }
@@ -2096,7 +2167,7 @@ void pageDisc() {
             s_browseDisc = slot;
             std::string start = discFolder(slot);
             if (start.empty()) start = discFolder(1 - slot);
-            browseBegin(BrowseMode::Disc, Display, start);
+            browseBegin(BrowseMode::Disc, Game, start);
         }
         ImGui::PopID();
     }
@@ -2434,9 +2505,10 @@ void pageControls() {
                        25, 200, 5))
             s_changed = true;
         if (enumRow("Response", st.stickCurve, stickCurveLabel,
-                    "How fast Snake turns and moves for how far the stick goes. Smooth: gentle near the center, building "
-                    "up evenly to full speed. Linear: in proportion to the stick. GameCube: the game's own curve, "
-                    "half speed up to 80% of the stick, then a jump to full."))
+                    "How fast the view turns for how far the stick goes when you aim in first person. GameCube "
+                    "(default): the stick as the game reads it - in proportion up to 80% of the stick, then full "
+                    "speed. Linear: in proportion over the whole stick. Smooth: gentle near the center, building up "
+                    "to full speed. A full push is full in all three."))
             s_changed = true;
         if (percentRow("Deadzone", st.stickDeadzone,
                        "How far the control stick moves before anything happens (round, and the output grows from "
@@ -2816,8 +2888,8 @@ bool drawMenu(settings::Settings& s, float t) {
         s_changed = s_display = false;
         s_row = 0;
         switch (s_section) {
+        case Game: pageGame(s); break;
         case Display: pageDisplay(s); break;
-        case Gameplay: pageGameplay(s); break;
         case Audio: pageAudio(s); break;
         case Controls: pageControls(); break;
         case Cheats: pageCheats(s); break;
@@ -2968,9 +3040,9 @@ void padSelfTest() {
         if (k == at + 4) SDL_SetJoystickVirtualAxis(joy, a, 0);
     };
     k++;
-    press(40, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);   // Display -> Gameplay
+    press(40, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);   // Game -> Display
     press(60, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);   // -> Audio
-    press(80, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);    // -> Gameplay
+    press(80, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);    // -> Display
     press(100, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);  // -> Audio
     stick(120, SDL_GAMEPAD_AXIS_LEFTY, 32767);      // stick down: row 1
     press(140, SDL_GAMEPAD_BUTTON_DPAD_UP);         // row 0, master volume
@@ -3030,8 +3102,8 @@ bool launcherShowing() { return s_launcher; }
 void launcherOpen() {
     s_launcher = true;
     s_launch = false;
-    s_section = Display;
-    s_rowSel[Display] = 0;  // Start game: Enter / A right away
+    s_section = Game;
+    s_rowSel[Game] = 0;  // Start game: Enter / A right away
     s_usingPad = SDL_HasGamepad();  // (button hints; the first input decides after that)
     s_padDevice = s_usingPad && aurora::pad::port_controller(0) != 0;  // (the Controls page's device)
     setOpen(true);
@@ -3078,7 +3150,7 @@ bool launcherFrame() {
     if (browseEnv && !browseDone) {
         browseDone = true;
         discPageOpen();
-        browseBegin(BrowseMode::Disc, Display, browseEnv);
+        browseBegin(BrowseMode::Disc, Game, browseEnv);
     }
     if (autoEnv && double(tbNow() - openedTb) / double(kTbClock) >= atof(autoEnv)) {
         logf("menu", "launcher: R2_LAUNCHER_AUTO start");
