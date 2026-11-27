@@ -550,15 +550,24 @@ void init(bool pads) {
     s_ready = true;
 }
 
+// The player's controller is Aurora's port 1 whichever port the game sees it on (settings
+// controller_port): the game's rumble for that port goes to it, and none goes to an empty port 1.
+// (Psycho Mantis moves the controller with his power before the player changes ports, and the
+// game may rumble it after.)
+static int playerPort() { return std::clamp(settings::get().controllerPort, 1, 4) - 1; }
+
 void rumble(int chan, u32 cmd) {
     if (!s_pads || chan < 0 || chan > 3) return;
+    if (const int port = playerPort(); port > 0) {
+        if (chan == 0) return;
+        if (chan == port) chan = 0;
+    }
     s_rumbleWant[chan] = cmd;
     if (JoystickAccess joy; joy) applyRumble();  // else at the next poll
 }
 
 namespace {
 PADStatus s_port1Game{};  // port 1 as the last poll shaped it (the trigger meter)
-PADStatus s_port1Final{};  // port 1 as the game got it at the last poll (after the MGS2 layout)
 u64 s_port1Tb = 0;
 
 void curvePort(PADStatus& e, int i) {
@@ -779,15 +788,6 @@ void codecPress() {
 
 bool mgs2LayoutInUse() { return settings::get().buttonLayout == 0 && s_physValid; }
 
-// The game opens its item window while L is held and its weapon window while R is: the trigger's
-// click, or its pull past the SDK's PADClamp (30). As port 1 was last sent to the game.
-int hudWindowSide() {
-    const PADStatus& p = s_port1Final;
-    if (p.err != PAD_ERR_NONE) return 0;
-    const bool l = (p.button & PAD_TRIGGER_L) || p.triggerLeft > 30, r = (p.button & PAD_TRIGGER_R) || p.triggerRight > 30;
-    return l == r ? 0 : l ? -1 : 1;
-}
-
 // Skip intro logos (hle_game.cpp) presses Start for the player while the intro plays: the game's
 // own skip to the title. Port 1 counts as connected meanwhile (as for a scripted press).
 static bool s_holdStart = false;
@@ -887,7 +887,21 @@ void poll() {
         }
         st[0].button |= PAD_BUTTON_START;
     }
-    s_port1Final = st[0];
+    // The controller port (settings controller_port, GAME > GAMEPLAY): the player's controller and
+    // keyboard reach the game on that port and port 1 is left empty. Psycho Mantis reads the mind of
+    // a player on port 1; the game's own hint is to plug the controller into port 2.
+    const int port = playerPort();
+    static int lastPort = 0;
+    if (port != lastPort) {
+        logf("input", "the controller is on port %d for the game%s", port + 1, port ? " (port 1 empty)" : "");
+        for (auto& w : s_rumbleWant) w = 0;  // (a motor running for the old port stops)
+        lastPort = port;
+    }
+    if (port > 0) {
+        st[port] = st[0];
+        st[0] = PADStatus{};
+        st[0].err = PAD_ERR_NO_CONTROLLER;
+    }
     static const bool padLog = envFlag("R2_PAD_LOG");
     if (padLog && s_vblank % 30 == 0) {
         for (int i = 0; i < 2; i++) {
@@ -907,8 +921,9 @@ void poll() {
         else if (heldFromMenu[i] && (st[i].err != PAD_ERR_NONE || (st[i].button & 0x1F7F) == 0)) heldFromMenu[i] = false;
         const bool idle = menu || heldFromMenu[i];
         if (st[i].err == PAD_ERR_NO_CONTROLLER || idle) {
-            // Port 1 always has a controller: the game asks for one otherwise.
-            p.connected = i == 0 || (idle && st[i].err != PAD_ERR_NO_CONTROLLER);
+            // The player's port (1, or the one chosen) always has a controller: the game asks for
+            // one otherwise.
+            p.connected = i == port || (idle && st[i].err != PAD_ERR_NO_CONTROLLER);
             p.buttons = 0x0080;
             p.stickX = p.stickY = p.substickX = p.substickY = 0x80;
             p.triggerL = p.triggerR = 0;

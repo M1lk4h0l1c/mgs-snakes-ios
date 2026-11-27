@@ -95,6 +95,15 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "hud_edges") s.hudEdges = parseBool(value);
     else if (key == "no_letterbox") s.noLetterbox = parseBool(value);
     else if (key == "crawl_shade") s.crawlShade = parseBool(value);
+    else if (key == "controller_port") s.controllerPort = std::clamp(n, 1, 4);  // (R2_SET; never written)
+    else if (key == "mantis_card") {
+        for (int i = 0; i < kMantisCardCount; i++)
+            if (value == kMantisCardNames[i]) s.mantisCard = i - 1;
+    }
+    else if (key == "mantis_saves") {
+        for (int i = 0; i < 3; i++)
+            if (value == kMantisSavesNames[i]) s.mantisSaves = i - 1;
+    }
     else if (key == "button_layout") s.buttonLayout = value == "gamecube" ? 1 : 0;
     else if (key == "tile_menus") s.tileMenus = parseBool(value);
     else if (key == "game_dither") s.gameDither = parseBool(value);
@@ -247,11 +256,12 @@ std::string summary() {
     char b[4096];
     snprintf(b, sizeof b,
              "disc_path=%s disc2_path=%s launcher=%d check_updates=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d hud_edges=%d tile_menus=%d game_dither=%d "
-             "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
+             "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
              "textures_folder=%s button_layout=%s button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.hudEdges,
-             s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.skipLogos,
+             s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.controllerPort,
+             kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
              s.fastDisc, s.invincible, s.passTorture, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
              s.customTextures,
              s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
@@ -306,6 +316,10 @@ void save() {
     fprintf(f, "no_letterbox=%d\n", s.noLetterbox);
     fprintf(f, "# the dark ring of the crawl view (first person in a duct or under a wall); 0: left out\n");
     fprintf(f, "crawl_shade=%d\n", s.crawlShade);
+    fprintf(f, "# what Psycho Mantis finds on the memory card: card (as it is), melee, sunshine, windwaker, eternaldarkness, all, none\n");
+    fprintf(f, "mantis_card=%s\n", kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1]);
+    fprintf(f, "# the saves he counts: game (as played), few (8 or fewer), many (more than 8)\n");
+    fprintf(f, "mantis_saves=%s\n", kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1]);
     fprintf(f, "# a controller's buttons: mgs2 (as in Metal Gear Solid 2, Master Collection) or gamecube (as bound)\n");
     fprintf(f, "button_layout=%s\n", s.buttonLayout ? "gamecube" : "mgs2");
     fprintf(f, "tile_menus=%d\n", s.tileMenus);

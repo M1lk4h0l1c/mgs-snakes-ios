@@ -278,6 +278,14 @@ constexpr u32 kGripLevel = 0x154, kRadarBack = 0x13E, kGameTime = 0x160 /* u32 *
 
 inline s16 rd16s(u32 a) { return s16(rd16(a)); }
 
+// The status record (StageSlotTable's first pointer; that table is in paged module data), found from
+// the bss pointer to its weapon array: 0 while the game has none in MEM1.
+u32 statusRecord() {
+    static const u32 ammoPtr = gameSym("WeaponAmmoPtr");
+    const u32 ammo = ammoPtr ? rd32(ammoPtr) : 0;
+    return isMem1(ammo) && ammo >= 0x80000000u + kAmmoInRecord ? ammo - kAmmoInRecord : 0;
+}
+
 void cheatsTick() {
     const settings::Settings& s = settings::get();
     const bool sceneLife = s.passTorture && s_inScene;  // (outside play: only the torture cheat's life)
@@ -406,6 +414,54 @@ void cheatsTick() {
     if (s.rankNoRations && rd16(rec + kRationsUsed) != 0) wr16(rec + kRationsUsed, 0);
 }
 
+// --- Psycho Mantis reads the memory card ---------------------------------------------------------
+// As his fight begins, his actor (0x710 bytes) has the game scan both memory card slots (7F31C3B4
+// starts it: 7F31C158 probes and mounts, 7F31C0A8 counts this game's files, 7F31BFB4 the files of
+// four other games - Super Smash Bros. Melee, Super Mario Sunshine, The Wind Waker and Eternal
+// Darkness, game codes GAL / GMS / GZL / GED in any region, table 7F489CF0). The results land at the
+// actor + 0x6F8: [0] a card is there, [1] saves of this game, [2] how many files, [3..6] the four
+// games' file counts. MantisReadCard (7F04E08C; r3 his actor, r4 0 at its first call) is what he
+// says about them: no card is a line of its own, and each game found is another; then the saves
+// the game has counted (the record + 0x15E, the rank's figure): more than 8 is another line than 8
+// or fewer. Settings mantis_card / mantis_saves (GAME > GAMEPLAY): the scan's results as chosen,
+// written before his first read; the save count as chosen only while his reading runs (the rank
+// keeps the real one).
+static const char* const kMantisGames[] = {"Super Smash Bros. Melee", "Super Mario Sunshine", "The Wind Waker",
+                                           "Eternal Darkness"};
+void hle_MantisReadCard(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("MantisReadCard"));
+    if (!orig) fatal("hle_MantisReadCard: MantisReadCard is not hooked at its symbols.txt address");
+    const settings::Settings& s = settings::get();
+    const u32 res = c.r[3] + 0x6F8;
+    // (the actor starts this only once the scan has finished, 7F04D610: these writes are the last)
+    static u32 s_logged = 0;  // the actor last logged: one set of lines per fight
+    const bool log = c.r[4] == 0 && c.r[3] != s_logged;
+    if (c.r[4] == 0 && isMem1(c.r[3]) && isMem1(res + 7)) {
+        if (log) logf("game", "Psycho Mantis reads the memory card: %s; saves of this game %u (%u files); Melee %u, Sunshine %u, "
+                     "Wind Waker %u, Eternal Darkness %u files",
+             rd8(res) ? "a card" : "no card", rd8(res + 1), rd8(res + 2), rd8(res + 3), rd8(res + 4), rd8(res + 5),
+             rd8(res + 6));
+        if (s.mantisCard == settings::kMantisCardCount - 2) {
+            wr8(res, 0);
+            if (log) logf("game", "  as set: no memory card");
+        } else if (s.mantisCard >= 0) {
+            wr8(res, 1);
+            for (int g = 0; g < 4; g++) wr8(res + 3 + g, s.mantisCard == 4 || s.mantisCard == g ? 1 : 0);
+            if (log) logf("game", "  as set: a save of %s", s.mantisCard == 4 ? "all four" : kMantisGames[s.mantisCard]);
+        }
+    }
+    const u32 rec = s.mantisSaves >= 0 ? statusRecord() : 0;
+    const u32 real = rec ? rd16(rec + kSaves) : 0;
+    if (rec) {
+        const u32 shown = s.mantisSaves ? 20 : 3;
+        if (log) logf("game", "  saves he counts: %u as set (the game's own %u)", shown, real);
+        wr16(rec + kSaves, shown);
+    }
+    if (log) s_logged = c.r[3];
+    orig(c);
+    if (rec) wr16(rec + kSaves, real);
+}
+
 // Every retrace (hw.cpp onVi): the cheats, and a [state] line whenever the area changes.
 void gameStateTick() {
     static std::string last;
@@ -519,7 +575,7 @@ void hle_DVDChangeDiskAsync(Ctx& c) {
 // each quad for a HUD piece of its own: those out at the sides went to the screen's edges and the
 // rest stayed, and the ring fell apart into hard black shards with gaps (the user's recording,
 // 2026-11-26: "the black circle doesn't look right"). The pass is bracketed for the bridge
-// (gx_bridge.cpp ringQuad): the ring's quads go to Aurora as one full-screen layer (screen space:
+// (gx_bridge.cpp ringKind): the ring's quads go to Aurora as one full-screen layer (screen space:
 // stretched to the width as a whole, as the game sizes it to the 4:3 screen), or are dropped with
 // the setting crawl_shade off; the rest of the pass is drawn as before.
 static void gatherBp(u32 v) {
@@ -551,6 +607,21 @@ bool firstPersonAim() {
     if (!s_inPlay || !flag || codecOpen()) return false;
     if (const u32 ring = gfx::shadeRingSeenAt(); ring && viRetraceCount() - ring < 10) return false;
     return rd32(flag) == 1;
+}
+
+// --- the item and weapon windows -----------------------------------------------------------------
+// HudWindowFlags (bss): 0x800 while the usual HUD is up (the equipped item's and weapon's boxes),
+// 0x200 while the item window is open, 0x100 the weapon window (0x800 then clear); 0x1000 with them
+// while the window is still opening (from the press, ~20 retraces; a quick tap ends there), when
+// the usual HUD is still drawn. Found by memory diffs in the Tank Hangar. Not the triggers
+// themselves: in first-person view L / R lean, with no window open (the HUD went to the other side
+// and the far box into the middle).
+int hudWindowSide(bool* opening) {
+    static const u32 flags = gameSym("HudWindowFlags");
+    const u32 f = s_inPlay && flags ? rd32(flags) : 0x800;
+    const int side = (f & 0x800) ? 0 : (f & 0x200) ? -1 : (f & 0x100) ? 1 : 0;
+    if (opening) *opening = side != 0 && (f & 0x1000) != 0;
+    return side;
 }
 
 // Rogue Leader's passcode unlocks have no counterpart here: the menu lists none (state -1).

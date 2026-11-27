@@ -947,7 +947,7 @@ void sendProjection(float shiftX = 0.f, bool mirror = false, float axis = 0.f) {
 constexpr u8 kScreenSpaceMarker = 0x7E;
 constexpr u32 kScreenSpaceMagic = 0x5C5200;
 // hle_OverlayDraw's bracket: the game's 2D overlay pass (the radar's box, the first-person tint
-// and head shadow, the crawl view's dark ring). Its ring quads (ringQuad) go to Aurora as screen
+// and head shadow, the crawl view's dark ring). Its ring quads (ringKind) go to Aurora as screen
 // space - one layer stretched to the screen's width, not 64 HUD pieces laid out one by one - or
 // are dropped (kDropMagic: the setting crawl_shade off; the GX state they set still goes through).
 // The rest of the pass keeps the usual 2D treatment. (Red Two used this bracket value for its flight
@@ -955,44 +955,86 @@ constexpr u32 kScreenSpaceMagic = 0x5C5200;
 constexpr u32 kScreenSpaceAllMagic = 0x5C5220;
 constexpr u32 kDropMagic = 0x5C5230;
 bool s_dropWindow = false;
-bool s_ringDraw = false;  // the draw being sent is one of the ring's quads
+bool s_ringDraw = false;   // the draw being sent is one of the crawl view's ring quads
+bool s_scopeDraw = false;  // ... one of a sniper scope's mask quads (kept round: ringKind)
+u32 s_scopeDraws = 0;
 // The ring is drawn only in the crawl view: the retrace a bracket last held ring quads
 // (hle_game.cpp firstPersonAim: no Invert Y or gyro aiming while crawling)
 u32 s_ringDraws = 0;
 std::atomic<u32> s_ringSeenAt{0};
-bool s_screenSpaceWindow = false, s_screenSpaceAllWindow = false, s_screenSpaceSent = false;
+bool s_screenSpaceWindow = false, s_screenSpaceAllWindow = false;
+u8 s_screenSpaceSent = 0;  // GX_AURORA_SET_SCREEN_SPACE_2D's mode last sent
 
 // One of the crawl view's ring quads (in hle_OverlayDraw's bracket): a single GX quad of the
 // overlay pass's format (s16 x y, RGBA8 color, s16 texture coordinates: VCD 0x2200 / 1), black at
 // all four corners, its first two (the inner edge) at one alpha and its last two (the outer edge)
 // at a higher one - the ring's two bands fade 0 -> 160 and 160 -> 255 (the vent's dump). The
 // radar's box, the first-person tint and head shadow are not drawn like that.
-bool ringQuad(const u8* p, u32 len) {
-    if ((p[0] & 0xF8) != 0x80 || be16(p + 1) != 4 || s_vcdLo != 0x2200 || (s_vcdHi & 0xFFFF) != 1) return false;
+// The PSG1's scope (and the like) masks its view in the same pass with the same kind of quads: a
+// ring of 52 fading 0 -> 255 at the lens's edge and a ring of 52 solid black ones reaching far past
+// the screen (NDC to 2.3) - kept at their 4:3 shape they stay round and still cover a 32:9 screen;
+// laid out as HUD pieces they fell apart into wedges and spikes (the user's recording, 2026-11-27).
+// At 32:9 the solid ring's 2.3 falls short of the screen's edge (2.67 of the 4:3 frame's half
+// width): its corners off the screen are moved three times as far out (pushScopeOuter; the lens's
+// edge stays where it is, and the quads still share their corners).
+// 1: the crawl view's ring, 2: a scope's fading edge, 3: a scope's solid outside, 0: none.
+int ringKind(const u8* p, u32 len) {
+    if ((p[0] & 0xF8) != 0x80 || be16(p + 1) != 4 || s_vcdLo != 0x2200 || (s_vcdHi & 0xFFFF) != 1) return 0;
     const u32 A = s_vatA[p[0] & 7];
-    if ((A & 1) || ((A >> 1) & 7) != 3 || ((A >> 14) & 7) != 5 || len != 3 + 4 * 12) return false;
+    if ((A & 1) || ((A >> 1) & 7) != 3 || ((A >> 14) & 7) != 5 || len != 3 + 4 * 12) return 0;
     u8 a[4];
     for (u32 i = 0; i < 4; i++) {
         const u8* c = p + 3 + i * 12 + 4;
-        if (c[0] || c[1] || c[2]) return false;
+        if (c[0] || c[1] || c[2]) return 0;
         a[i] = c[3];
     }
-    return a[0] == a[1] && a[2] == a[3] && ((a[0] == 0x00 && a[2] == 0xA0) || (a[0] == 0xA0 && a[2] == 0xFF));
+    if (a[0] != a[1] || a[2] != a[3]) return 0;
+    if ((a[0] == 0x00 && a[2] == 0xA0) || (a[0] == 0xA0 && a[2] == 0xFF)) return 1;
+    if (a[0] == 0x00 && a[2] == 0xFF) return 2;
+    if (a[0] == 0xFF && a[2] == 0xFF && ((A >> 4) & 0x1F) == 0) {
+        // solid black: only a quad reaching past the 512x448 frame (GS units, 1/16 pixel) - not
+        // the radar's box or a panel
+        for (u32 i = 0; i < 4; i++) {
+            const s16 x = s16(be16(p + 3 + i * 12)), y = s16(be16(p + 3 + i * 12 + 2));
+            if (x < -256 || x > 8192 + 256 || y < -256 || y > 7168 + 256) return 3;
+        }
+    }
+    return 0;
+}
+
+// A scope's solid quad (ringKind 3) with its corners past 1.5 of the frame (the lens's own edge
+// reaches 1.14 at the top and bottom) moved three times as far from the frame's center.
+void pushScopeOuter(u8* q) {
+    constexpr int cx = 4096, cy = 3584;  // the 512x448 frame's center in GS units
+    for (u32 i = 0; i < 4; i++) {
+        u8* v = q + 3 + i * 12;
+        const int x = s16(be16(v)), y = s16(be16(v + 2));
+        if (std::abs(x - cx) <= 6144 && std::abs(y - cy) <= 5376) continue;  // within 1.5: the lens's edge
+        const int nx = std::clamp(cx + (x - cx) * 3, -32768, 32767), ny = std::clamp(cy + (y - cy) * 3, -32768, 32767);
+        v[0] = u8(nx >> 8);
+        v[1] = u8(nx);
+        v[2] = u8(ny >> 8);
+        v[3] = u8(ny);
+    }
 }
 constexpr u32 kRingQuadsMin = 16;  // ring quads in one pass: the crawl view (it draws 64)
 
 void screenSpace2D() {
     const bool ortho = s_projKnown && s_xfProj[6] != 0;
-    const bool want = ortho && ((s_screenSpaceWindow && asFloat(s_xfProj[0]) != 1.f) || s_ringDraw);
+    const u8 want = !ortho ? 0
+                    : s_scopeDraw ? 2
+                    : ((s_screenSpaceWindow && asFloat(s_xfProj[0]) != 1.f) || s_ringDraw) ? 1
+                                                                                         : 0;
     if (want == s_screenSpaceSent) return;
     s_screenSpaceSent = want;
     static int logs = 0;
     if (s_copyLog && logs < 20) {
         logs++;
-        logf("gfx", "screen-space 2D %s (projection p0 %g)", want ? "on" : "off", asFloat(s_xfProj[0]));
+        logf("gfx", "screen-space 2D %s (projection p0 %g)", want == 2 ? "kept" : want ? "on" : "off",
+             asFloat(s_xfProj[0]));
     }
     aur(GX_AURORA_SET_SCREEN_SPACE_2D);
-    fifo::write_u8(want ? 1 : 0);
+    fifo::write_u8(want);
 }
 
 // --- movies filling the screen -------------------------------------------------------------
@@ -1604,8 +1646,11 @@ void onCommand(const u8* p, u32 len) {
         if (cinematicSkip()) return;
         if (skipDraw(op)) [[unlikely]]
             return;
-        s_ringDraw = (s_dropWindow || s_screenSpaceAllWindow) && ringQuad(p, len);
+        const int ring = s_dropWindow || s_screenSpaceAllWindow ? ringKind(p, len) : 0;
+        s_ringDraw = ring == 1;
+        s_scopeDraw = ring >= 2;
         if (s_ringDraw) s_ringDraws++;
+        if (s_scopeDraw) s_scopeDraws++;
         if (s_ringDraw && s_dropWindow) return;  // (hle_OverlayDraw: the crawl view's ring left out)
         if (s_seamPending && !isTileDraw()) seamBlend();  // the background is complete
         screenSpace2D();
@@ -1620,7 +1665,14 @@ void onCommand(const u8* p, u32 len) {
             fifo::write_u8(0x61);
             fifo::write_u32(0x650003FFu);
         }
-        fifo::write_data(p, len);
+        if (ring == 3) {
+            u8 q[3 + 4 * 12];
+            memcpy(q, p, sizeof q);
+            pushScopeOuter(q);
+            fifo::write_data(q, sizeof q);
+        } else {
+            fifo::write_data(p, len);
+        }
         fifo::finish_draw();
         tileDraw(p, len);
         xwingDraw(p, len);
@@ -1690,7 +1742,11 @@ void onCommand(const u8* p, u32 len) {
                         logf("gfx", "crawl view's ring: %u draws (%s)", s_ringDraws, drop ? "left out" : "one layer");
                     s_ringSeenAt.store(std::max(viRetraceCount(), 1u), std::memory_order_relaxed);
                 }
-                s_ringDraws = 0;
+                if (s_scopeDraws) {
+                    static int logs = 0;
+                    if (logs < 3 && ++logs) logf("gfx", "scope mask: %u draws (kept round at 4:3)", s_scopeDraws);
+                }
+                s_ringDraws = s_scopeDraws = 0;
             }
             return;
         }

@@ -53,3 +53,6 @@ hle     DVDChangeDiskAsync
 
 # The crawl view's dark ring: one full-screen layer in widescreen, or left out (src/runtime/hle_game.cpp)
 hle     OverlayDraw
+
+# Psycho Mantis reads the memory card: the games and saves he finds as set (src/runtime/hle_game.cpp)
+hle     MantisReadCard

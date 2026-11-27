@@ -38,6 +38,11 @@ enum class StickCurve : int { Smooth = 0, Linear, GameCube, Count };
 // speakers=auto|stereo|5.1|7.1
 enum class Speakers : int { Auto = 0, Stereo, Surround51, Surround71, Count };
 
+// settings.ini's names for mantis_card (-1 first) and mantis_saves (-1 first)
+inline constexpr const char* kMantisCardNames[] = {"card", "melee", "sunshine", "windwaker", "eternaldarkness", "all", "none"};
+inline constexpr int kMantisCardCount = 7;
+inline constexpr const char* kMantisSavesNames[] = {"game", "few", "many"};
+
 struct Settings {
     // start: the launcher (the settings menu before the game boots, gfx/menu.cpp) or straight
     // into the game. On until the player turns it off; --launcher / R2_LAUNCHER=1 show it anyway.
@@ -92,6 +97,16 @@ struct Settings {
     // shown as the game draws it (a soft gradient toward the screen's edges), or left out
     bool crawlShade = true;
     bool skipLogos = false;      // boot straight to the title screen (past the logos and the intro)
+    // The GameCube port the player's controller (and keyboard) is plugged into, 1-4: Psycho Mantis
+    // reads the mind of a player on port 1 (the game's own hint: move it to port 2). Not saved: every
+    // start is on port 1.
+    int controllerPort = 1;
+    // What Psycho Mantis finds on the memory card (hle_MantisReadCard): -1 the card as it is, 0-3
+    // a save of Super Smash Bros. Melee / Super Mario Sunshine / The Wind Waker / Eternal Darkness,
+    // 4 all four, 5 no memory card at all
+    int mantisCard = -1;
+    // The saves he counts (the game's own count, the rank's): -1 as played, 0 few (8 or fewer), 1 many
+    int mantisSaves = -1;
     // Disc reads at 200 MB/s instead of the drive's 3 MB/s (Dolphin's "Speed up Disc Transfer
     // Rate"): the hangar + Battle of Hoth load read ~50 MiB, ~16 s of it waiting on the drive.
     // Automated runs default to the drive's speed (their input scripts are timed for it).

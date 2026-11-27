@@ -1194,6 +1194,55 @@ void pageGame(settings::Settings& s) {
                   "Crawling into a vent or under a wall, the game darkens the first-person view toward the edges of "
                   "the screen with a soft dark ring. Off: the ring is removed and the view stays clear."))
         s_changed = true;
+    // Psycho Mantis (hle_game.cpp hle_MantisReadCard; input.cpp: the port)
+    {
+        const bool sel = rowBegin("Controller port",
+                                  "The GameCube port your controller and keyboard are plugged into. The game is played "
+                                  "on port 1, but Psycho Mantis reads the mind of a player there: when the game hints "
+                                  "at it, move to port 2 (3 and 4 work too), and back to port 1 after the fight. "
+                                  "Every start is on port 1.");
+        static const char* const kNames[] = {"PORT 1", "PORT 2", "PORT 3", "PORT 4"};
+        const int cur = std::clamp(s.controllerPort, 1, 4) - 1;
+        const int next = choiceStep(cur, 4, selector("ctrlport", kNames[cur], cur > 0, cur < 3, sel), sel);
+        if (next != cur) {
+            s.controllerPort = next + 1;
+            s_changed = true;
+        }
+    }
+    {
+        const bool sel = rowBegin("Card Mantis reads",
+                                  "Psycho Mantis looks at your memory card and talks about the games he finds saves "
+                                  "of: Super Smash Bros. Melee, Super Mario Sunshine, The Wind Waker and Eternal "
+                                  "Darkness. Choose what he finds, or no memory card at all (he has a line for that "
+                                  "too). As on the card: what this port's memory card holds.");
+        static const char* const kNames[] = {"AS ON THE CARD", "SMASH BROS. MELEE", "MARIO SUNSHINE", "THE WIND WAKER",
+                                             "ETERNAL DARKNESS", "ALL FOUR", "NO MEMORY CARD"};
+        static_assert(std::size(kNames) == settings::kMantisCardCount);
+        const int n = settings::kMantisCardCount;
+        const int cur = std::clamp(s.mantisCard, -1, n - 2) + 1;
+        const int next = choiceStep(cur, n, selector("mantiscard", kNames[cur], cur > 0, cur < n - 1, sel), sel);
+        if (next != cur) {
+            s.mantisCard = next - 1;
+            s_changed = true;
+        }
+    }
+    {
+        const bool sel = rowBegin("Saves Mantis counts",
+                                  "Psycho Mantis also says how often you save: more than 8 saves is one thing, 8 or "
+                                  "fewer another. As played: the game's own count. The count the end-of-game rank "
+                                  "uses stays as it is.");
+        static const char* const kNames[] = {"AS PLAYED", "FEW (8 OR FEWER)", "MANY (MORE THAN 8)"};
+        const int cur = std::clamp(s.mantisSaves, -1, 1) + 1;
+        const int next = choiceStep(cur, 3, selector("mantissaves", kNames[cur], cur > 0, cur < 2, sel), sel);
+        if (next != cur) {
+            s.mantisSaves = next - 1;
+            s_changed = true;
+        }
+    }
+    infoRow("Meryl's frequency", "140.15",
+            "Meryl's codec frequency, printed on the back of the game's case: when the game asks you to contact "
+            "her, tune the codec to 140.15 and call.",
+            kText);
     heading("CINEMATICS");
     if (toggleRow("Skip intro logos", s.skipLogos,
                   "The game starts on the title screen: the logos and the intro movie are skipped. The memory card "
@@ -3179,13 +3228,16 @@ void hudFrameEnd(bool world) {
     static bool last = false;
     const bool on = s_hudWanted && world;
     if (on != last) AuroraSetHudAnchoring(last = on);
-    // The item window (L held) and the weapon window (R held) in play: laid out in the 4:3 frame
+    // The item window and the weapon window in play (the game's flags): laid out in the 4:3 frame
     // from its left / right edge - the list there, the description panel, LIFE and EQUIP next to
     // it - so in widescreen the whole window goes to that edge (Aurora's HUD window side), not just
     // the list.
     static int lastSide = 0;
-    const int side = on && gameInPlay() ? input::hudWindowSide() : 0;
+    static bool lastOpening = false;
+    bool opening = false;
+    const int side = on ? hudWindowSide(&opening) : 0;
     if (side != lastSide) AuroraSetHudWindowSide(lastSide = side);
+    if (opening != lastOpening) AuroraSetHudWindowOpening(lastOpening = opening);
     // Remove letterbox (the setting): the bars of cutscenes and event cameras left out
     static int lastBars = -1;
     const int bars = settings::get().noLetterbox ? 1 : 0;
