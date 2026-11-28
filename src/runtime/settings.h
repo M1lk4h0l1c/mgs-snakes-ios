@@ -49,6 +49,9 @@ struct Settings {
     bool launcher = true;
     // At start, ask GitHub whether a newer release is out (update.cpp); the menu offers it.
     bool checkUpdates = true;
+    // Discord Rich Presence (discord.cpp): the player's Discord profile shows the area Snake is in
+    // and what he is doing, through the Discord app on this computer. Off: nothing goes to Discord.
+    bool discordPresence = true;
     // Disc 1's image chosen in the launcher (its disc page): used at every start unless --disc
     // gives another; empty or unusable: found next to the program, else asked for.
     std::string discPath;
@@ -107,6 +110,9 @@ struct Settings {
     // reads the mind of a player on port 1 (the game's own hint: move it to port 2). Not saved: every
     // start is on port 1.
     int controllerPort = 1;
+    // The disc the game starts from (main.cpp): 1, or 2 when its image is found (else disc 1). Either
+    // way the game asks for the other disc when it needs it and the port puts it in by itself.
+    int startDisc = 1;
     // What Psycho Mantis finds on the memory card (hle_MantisReadCard): -1 the card as it is, 0-3
     // a save of Super Smash Bros. Melee / Super Mario Sunshine / The Wind Waker / Eternal Darkness,
     // 4 all four, 5 no memory card at all

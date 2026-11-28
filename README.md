@@ -10,8 +10,9 @@ translated to C++ ahead of time and runs on a native runtime that stands in for 
 hardware. **No game data is included**: you need your own disc images of the USA release
 (`GGSEA4`, revision 0, discs 1 and 2), for the downloads as for your own build.
 
-> Status: early work. The recompiler links the game module ahead of time; booting the game is
-> being worked on. There are no downloads yet.
+> Status: in development. The game boots and plays (disc 1 so far tested up to Ocelot's torture),
+> with sound, widescreen, the port's menu, Discord Rich Presence and RetroAchievements. There are
+> no downloads yet.
 
 ## Building (Windows)
 

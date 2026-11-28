@@ -444,6 +444,22 @@ void logRichPresence() {
     logf("ra", "rich presence: %s", buf);
 }
 
+std::string richPresenceArea() {
+    if (!s_client || !rc_client_is_game_loaded(s_client)) return {};
+    char buf[256];
+    if (rc_client_get_rich_presence_message(s_client, buf, sizeof buf) == 0) return {};
+    // the text after the map (U+1F5FA, then maybe U+FE0F) up to the scales (U+2696) or the end
+    const std::string m = buf;
+    auto at = m.find("\xF0\x9F\x97\xBA");
+    if (at == std::string::npos) return {};
+    at += 4;
+    if (m.compare(at, 3, "\xEF\xB8\x8F") == 0) at += 3;
+    std::string area = m.substr(at, m.find("\xE2\x9A\x96", at) - at);
+    while (!area.empty() && (area.back() == ' ' || area.back() == '\t')) area.pop_back();
+    while (!area.empty() && area.front() == ' ') area.erase(0, 1);
+    return area;
+}
+
 void frame() {
     if (!s_client) return;
     std::vector<std::function<void()>> replies;

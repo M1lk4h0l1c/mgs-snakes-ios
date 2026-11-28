@@ -52,6 +52,7 @@
 #include "../hw/musyx_dsp.h"
 #include "../mods.h"
 #include "../achievements.h"
+#include "../discord.h"
 #include "../update.h"
 #include "../gyro.h"
 #include "../runtime.h"
@@ -1180,6 +1181,15 @@ void pageGame(settings::Settings& s) {
             if (s.checkUpdates) update::check();
         }
     }
+#ifndef __ANDROID__
+    {
+        // Discord Rich Presence (discord.cpp): on and off at once
+        const std::string help = "Your Discord profile shows that you're playing Twin Snakes Recomp, the area Snake is in and "
+                                 "for how long. It needs the Discord app open on this PC; nothing else is sent anywhere. " +
+                                 discord::statusText();
+        if (toggleRow("Discord Rich Presence", s.discordPresence, help.c_str())) s_changed = true;
+    }
+#endif
     if (confirmRow("Quit to desktop", "QUIT", "PRESS AGAIN: QUIT", s_confirmQuit,
                    "Close Twin Snakes Recomp. What the game saved to its memory card and your save states are kept; progress since the "
                    "last save is not.")) {
@@ -1187,6 +1197,21 @@ void pageGame(settings::Settings& s) {
         quitToDesktop();
     }
     heading("GAMEPLAY");
+    {
+        const bool found = discSecondFound();
+        const bool sel = rowBegin("Disc at start",
+                                  found ? "The disc the game starts from, from the next start. A save made on the other "
+                                          "disc still loads: the game asks for that disc and it goes in by itself."
+                                        : "The disc the game starts from, from the next start. Disc 2 has not been found "
+                                          "(GAME > Game discs): until it is, the game starts from disc 1.");
+        const int cur = s.startDisc == 2 ? 1 : 0;
+        const char* text = cur == 0 ? "DISC 1" : found ? "DISC 2" : "DISC 2 (NOT FOUND)";
+        const int next = choiceStep(cur, 2, selector("startdisc", text, cur > 0, cur < 1, sel), sel);
+        if (next != cur) {
+            s.startDisc = next + 1;
+            s_changed = true;
+        }
+    }
     if (toggleRow("Fast loading", s.fastDisc,
                   "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner."))
         s_changed = true;
@@ -1398,18 +1423,76 @@ void pageCheats(settings::Settings& s) {
     };
     char help[320];
     heading("WEAPONS");
-    // (the PSG1 before Meryl is shot: Sniper Wolf's fight starts at once and the passage stays shut
-    // until she is beaten - the user's game, 2026-11-27)
-    allRow("Every weapon", s.cheatWeapons, std::size(cheats::kWeapons),
-           "Turns every weapon below on or off. A weapon the story has not given Snake yet can start a fight "
-           "early and leave the game stuck: with the PSG1, Sniper Wolf's fight starts at once.");
-    for (size_t i = 0; i < std::size(cheats::kWeapons); i++) {
-        const auto& g = cheats::kWeapons[i];
-        snprintf(help, sizeof help,
-                 "Snake gets this weapon, its ammo kept at the most it holds (%d). Turning this off leaves it "
-                 "with him. Before the story gives it, it can start a fight early and leave the game stuck.",
-                 g.amount);
-        bitRow(g.label, s.cheatWeapons, i, help);
+    // A weapon the story gives later can start its fight early and leave the game stuck: the PSG1
+    // before Meryl is shot starts Sniper Wolf's fight at once, and the passage stays shut until she
+    // is beaten (the user's game, 2026-11-27). Turning on the PSG1, the PSG1-T or every weapon takes
+    // a second press, with the warning shown under the row meanwhile; moving off the row cancels.
+    {
+        static int s_softlockArmed = -1;  // the row waiting for its second press: a weapon's index, or -2 Every weapon
+        static const char* const kSoftlockWarning =
+            "THIS CAN LEAVE THE GAME STUCK. A weapon the story has not given Snake yet can start its fight early: "
+            "with the PSG1, Sniper Wolf's fight starts at once and the passage stays shut until she is beaten. "
+            "Press again to accept.";
+        const auto warnLine = [] {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.42f, 0.42f, 1.f));
+            ImGui::TextWrapped("%s", kSoftlockWarning);
+            ImGui::PopStyleColor();
+            // (the row at the list's bottom edge: the list scrolls so the whole warning shows)
+            if (ImGui::GetItemRectMax().y > ImGui::GetWindowPos().y + ImGui::GetWindowHeight()) ImGui::SetScrollHereY(1.f);
+        };
+        using T = decltype(s.cheatWeapons);
+        constexpr size_t n = std::size(cheats::kWeapons);
+        const T all = n >= sizeof(T) * 8 ? T(~T(0)) : T((T(1) << n) - 1);
+        T risky = 0;  // the PSG1 and the PSG1-T
+        for (size_t i = 0; i < n; i++)
+            if (!strcmp(cheats::kWeapons[i].key, "psg1") || !strcmp(cheats::kWeapons[i].key, "psg1t")) risky |= T(T(1) << i);
+        {
+            const bool full = (s.cheatWeapons & all) == all, armed = s_softlockArmed == -2;
+            const int row = s_row;
+            if (buttonRow("Every weapon", full ? "ALL OFF" : armed ? "PRESS AGAIN: OK" : "ALL ON",
+                          armed ? kSoftlockWarning
+                                : "Turns every weapon below on or off. A weapon the story has not given Snake yet can "
+                                  "start a fight early and leave the game stuck: with the PSG1, Sniper Wolf's fight "
+                                  "starts at once.",
+                          armed ? kAmber : kText)) {
+                if (full || armed || !(all & ~s.cheatWeapons & risky)) {
+                    if (!full && armed) logf("menu", "cheats: every weapon on (the softlock warning accepted)");
+                    s.cheatWeapons = full ? T(0) : all;
+                    s_changed = true;
+                    s_softlockArmed = -1;
+                } else {
+                    s_softlockArmed = -2;
+                }
+            }
+            if (s_softlockArmed == -2 && s_rowSel[s_section] != row) s_softlockArmed = -1;
+            if (s_softlockArmed == -2) warnLine();
+        }
+        for (size_t i = 0; i < n; i++) {
+            const auto& g = cheats::kWeapons[i];
+            snprintf(help, sizeof help,
+                     "Snake gets this weapon, its ammo kept at the most it holds (%d). Turning this off leaves it "
+                     "with him. Before the story gives it, it can start a fight early and leave the game stuck.",
+                     g.amount);
+            if (!(risky >> i & 1) || (s.cheatWeapons >> i & 1)) {
+                bitRow(g.label, s.cheatWeapons, i, help);
+                continue;
+            }
+            const int row = s_row;
+            const bool armed = s_softlockArmed == int(i);
+            bool on = false;
+            if (toggleRow(g.label, on, armed ? kSoftlockWarning : help)) {
+                if (armed) {
+                    s.cheatWeapons = T(s.cheatWeapons | (T(1) << i));
+                    s_changed = true;
+                    s_softlockArmed = -1;
+                    logf("menu", "cheats: %s on (the softlock warning accepted)", g.label);
+                } else {
+                    s_softlockArmed = int(i);
+                }
+            }
+            if (s_softlockArmed == int(i) && s_rowSel[s_section] != row) s_softlockArmed = -1;
+            if (s_softlockArmed == int(i)) warnLine();
+        }
     }
     heading("ITEMS");
     if (toggleRow("Stealth suit", s.stealthSuit,
@@ -3083,8 +3166,33 @@ void textSelfTest() {
     }
 }
 
+// R2_MENU_CHEAT_TEST=1 (with R2_MENU=1 R2_MENU_SECTION=4 R2_MENU_ROW=11, the PSG1, and R2_INPUT set):
+// the softlock warning's second press - Enter once (warned, not given), again (given), again (off);
+// then Every weapon: Enter (warned), down and back up (canceled), Enter (warned), Enter (all given)
+void cheatSelfTest() {
+    static const bool on = envFlag("R2_MENU_CHEAT_TEST") && getenv("R2_INPUT");
+    if (!on) return;
+    static int k = 0;
+    const unsigned w = settings::get().cheatWeapons;
+    switch (++k) {
+    case 30: pushKey(SDL_SCANCODE_RETURN); break;
+    case 60: logf("menu", "cheat test: PSG1 pressed once: weapons %X", w); break;
+    case 120: pushKey(SDL_SCANCODE_RETURN); break;
+    case 150: logf("menu", "cheat test: PSG1 pressed again: weapons %X", w); pushKey(SDL_SCANCODE_RETURN); break;
+    case 180: logf("menu", "cheat test: PSG1 pressed a third time: weapons %X", w); break;
+    case 200: case 205: case 210: pushKey(SDL_SCANCODE_UP); break;
+    case 240: logf("menu", "cheat test: on row %d", s_rowSel[s_section]); pushKey(SDL_SCANCODE_RETURN); break;
+    case 270: logf("menu", "cheat test: Every weapon pressed once: weapons %X", w); pushKey(SDL_SCANCODE_DOWN); break;
+    case 290: pushKey(SDL_SCANCODE_UP); break;
+    case 310: pushKey(SDL_SCANCODE_RETURN); break;
+    case 340: logf("menu", "cheat test: after moving off and back, pressed once: weapons %X", w); pushKey(SDL_SCANCODE_RETURN); break;
+    case 370: logf("menu", "cheat test: pressed again: weapons %X", w); break;
+    }
+}
+
 void bindSelfTest() {
     textSelfTest();
+    cheatSelfTest();
     static const bool on = envFlag("R2_MENU_BIND_TEST") && getenv("R2_INPUT");
     if (!on) return;
     static int k = 0;
@@ -3292,6 +3400,10 @@ void hudFrameEnd(bool world) {
     const int side = on ? hudWindowSide(&opening) : 0;
     if (side != lastSide) AuroraSetHudWindowSide(lastSide = side);
     if (opening != lastOpening) AuroraSetHudWindowOpening(lastOpening = opening);
+    // Aiming in first person (the Stinger's sight): markers that follow a target keep their place
+    static bool lastAim = false;
+    const bool aim = on && firstPersonAim();
+    if (aim != lastAim) AuroraSetHudAimView(lastAim = aim);
     // Remove letterbox (the setting): the bars of cutscenes and event cameras left out
     static int lastBars = -1;
     const int bars = settings::get().noLetterbox ? 1 : 0;

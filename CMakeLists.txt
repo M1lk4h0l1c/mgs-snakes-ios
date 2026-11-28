@@ -189,6 +189,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/savestate.cpp
     src/runtime/hotkeys.cpp
     src/runtime/achievements.cpp
+    src/runtime/discord.cpp
     src/runtime/ra_web_login.cpp
     src/runtime/http.cpp
     src/runtime/update.cpp)
@@ -218,6 +219,14 @@ if(R2_RELEASE)
     list(APPEND _r2_update_defs R2_RELEASE_BUILD=1)
 endif()
 set_source_files_properties(src/runtime/update.cpp PROPERTIES COMPILE_DEFINITIONS "${_r2_update_defs}")
+# Discord (discord.cpp): Twin Snakes Recomp's application on Discord's developer portal, for Rich
+# Presence; the project's page (a "Get Twin Snakes Recomp" button: set it once the repository is
+# public) and a server's invite (a "Join the Discord" button)
+set(R2_DISCORD_APP_ID "1576039299974045806" CACHE STRING "Discord application ID for Rich Presence (empty: no Rich Presence)")
+set(R2_DISCORD_PROJECT_URL "" CACHE STRING "Twin Snakes Recomp's page for the presence's button (empty: no button)")
+set(R2_DISCORD_INVITE "" CACHE STRING "a Discord server's invite for the presence's button (empty: no button)")
+set_source_files_properties(src/runtime/discord.cpp PROPERTIES COMPILE_DEFINITIONS
+                            "R2_DISCORD_APP_ID=\"${R2_DISCORD_APP_ID}\";R2_DISCORD_PROJECT_URL=\"${R2_DISCORD_PROJECT_URL}\";R2_DISCORD_INVITE=\"${R2_DISCORD_INVITE}\"")
 # Program icon: your own res/icon.ico (not in the repository) when it exists, else Twin Snakes Recomp's
 # own res/mgs_snakes.ico (no game artwork; what public builds use: -DR2_ICON=res/mgs_snakes.ico).
 if(EXISTS "${CMAKE_SOURCE_DIR}/res/icon.ico")

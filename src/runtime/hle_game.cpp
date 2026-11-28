@@ -6,7 +6,9 @@
 // HUD anchoring, cheats) are found again here one by one; Red Two's hle_game.cpp shows what each
 // needed there.
 #include "runtime.h"
+#include "achievements.h"
 #include "cheat_list.h"
+#include "discord.h"
 #include "gyro.h"
 #include "settings.h"
 #include "table.h"
@@ -525,6 +527,12 @@ void gameStateTick() {
         s_inScene = !strcmp(kind, "cutscene");
         s_inTitle = !strcmp(kind, "title and menus");
         gfx::setHudAnchoring(settings::get().hudEdges && (s_inPlay || !strcmp(kind, "cutscene")));
+        // Discord Rich Presence: the area in play (RetroAchievements' name for stages the port has
+        // none for), the codec, cutscenes, the title
+        using discord::Phase;
+        const Phase phase = s_inPlay ? Phase::Play : s_inScene ? Phase::Cutscene : s_inTitle ? Phase::Title : Phase::Booting;
+        const bool known = *discord::areaName(cur);
+        discord::gameUpdate(phase, cur, s_inPlay && codecOpen(), s_inPlay && !known ? ra::richPresenceArea() : std::string());
     }
     const std::string now = areaText();
     if (now == last) return;

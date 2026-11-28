@@ -54,6 +54,7 @@ extern "C" __declspec(dllimport) int __stdcall GetSystemMetrics(int);
 extern "C" __declspec(dllimport) int __stdcall ShowWindow(void*, int);
 #endif
 #include "../achievements.h"
+#include "../discord.h"
 #include "../hw/gx_fifo.h"
 #include "../hw/musyx_dsp.h"
 #include "../hotkeys.h"
@@ -229,6 +230,7 @@ bool launcherWanted(int argc, char** argv) {
 void runLauncher() {
     logf("gfx", "launcher open");
     const u64 t0 = tbNow();
+    discord::setLauncher(true);  // Rich Presence: "In the launcher"
     launcherOpen();
     for (;;) {
         pollEvents();  // (closing the window quits)
@@ -241,6 +243,7 @@ void runLauncher() {
         if (start) break;
         SDL_Delay(8);
     }
+    discord::setLauncher(false);
     logf("gfx", "launcher: game started after %.1f s; settings: %s", double(tbNow() - t0) / double(kTbClock),
          settings::summary().c_str());
 }

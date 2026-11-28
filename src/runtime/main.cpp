@@ -51,6 +51,7 @@
 #include "hw/gx_fifo.h"
 #include "mods.h"
 #include "achievements.h"
+#include "discord.h"
 #include "runtime.h"
 #include "update.h"
 #include "settings.h"
@@ -1182,6 +1183,7 @@ int main(int argc, char** argv) {
     }
     mods::codesInit();  // cheat codes (codes.ini), applied every retrace
     rt::update::init();  // a newer release on GitHub? (setting check_updates; a worker thread)
+    rt::discord::init();  // Discord Rich Presence (setting discord_presence; a worker thread)
     viSetRate(settings::appliedFps(settings::get().fps));
     profilerStart();
     diagStart();  // stall reports and perf lines in the log (profiler.cpp)
@@ -1228,9 +1230,13 @@ int main(int argc, char** argv) {
     if (!discOpen(disc)) fatal("cannot open the disc image %s", disc.c_str());
     s_discPaths[0] = disc;
     discFindSecond();
-    if (envFlag("R2_BOOT_DISC2")) {
-        if (!discInsert(1)) fatal("R2_BOOT_DISC2: no disc 2 image");
-        logf("disc", "R2_BOOT_DISC2: booting from disc 2 (a test of the disc change)");
+    // Disc at start (setting start_disc, GAME > GAMEPLAY; R2_BOOT_DISC2 in tests): disc 2 when its
+    // image is found. The game asks for the other disc when it needs it (a save from disc 1, the story
+    // moving on) and the drive gets it by itself (hle DVDChangeDiskAsync).
+    if (envFlag("R2_BOOT_DISC2") || settings::get().startDisc == 2) {
+        if (discInsert(1)) logf("disc", "starting from disc 2 (%s)", envFlag("R2_BOOT_DISC2") ? "R2_BOOT_DISC2" : "the setting Disc at start");
+        else if (envFlag("R2_BOOT_DISC2")) fatal("R2_BOOT_DISC2: no disc 2 image");
+        else logf("disc", "Disc at start is disc 2, but no disc 2 image was found: starting from disc 1");
     }
     loadFst();
     Ctx* boot = nullptr;

@@ -16,6 +16,9 @@ namespace rt::ra {
 void init(const std::string& discPath);  // main.cpp, after the settings (the disc may come later)
 void setDisc(const std::string& discPath);  // the launcher's choice when init had none
 void frame();                            // hw.cpp onVi: replies, then rc_client_do_frame
+// The set's rich presence's area (its map marker's text: "Tank Hangar"); "" when the set is not
+// loaded or names none (discord.cpp: for stages the port has no area name for)
+std::string richPresenceArea();
 void idle();                             // the launcher (no game running yet): replies, rc_client_idle
 
 // save states: the achievements' progress travels with them
