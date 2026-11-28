@@ -655,7 +655,7 @@ void prepareTextures() {
                 if (it != s_tlutLoads.end())
                     promptTextNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0, (tlutReg >> 10) & 3,
                                           physPtr(it->second.addr, it->second.entries * 2), it->second.entries);
-            } else if (fmt == 14 && w == 330 && h == 14) {
+            } else if (fmt == 14 && ((w == 330 && h == 14) || (w == 170 && h == 42))) {  // the call, the torture
                 promptTextNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0, 0, nullptr, 0);
             }
         }
@@ -958,6 +958,10 @@ bool s_dropWindow = false;
 bool s_ringDraw = false;   // the draw being sent is one of the crawl view's ring quads
 bool s_scopeDraw = false;  // ... one of a sniper scope's mask quads (kept round: ringKind)
 u32 s_scopeDraws = 0;
+// The retrace an overlay pass last drew a scope's mask (0: never). The game runs the pass twice a
+// frame and only the first draws the mask: "the last pass" was always the second.
+u32 s_scopeSeenAt = 0;
+bool scopeRecently() { return s_scopeSeenAt && viRetraceCount() - s_scopeSeenAt <= 6; }
 // The ring is drawn only in the crawl view: the retrace a bracket last held ring quads
 // (hle_game.cpp firstPersonAim: no Invert Y or gyro aiming while crawling)
 u32 s_ringDraws = 0;
@@ -977,9 +981,26 @@ u8 s_screenSpaceSent = 0;  // GX_AURORA_SET_SCREEN_SPACE_2D's mode last sent
 // At 32:9 the solid ring's 2.3 falls short of the screen's edge (2.67 of the 4:3 frame's half
 // width): its corners off the screen are moved three times as far out (pushScopeOuter; the lens's
 // edge stays where it is, and the quads still share their corners).
-// 1: the crawl view's ring, 2: a scope's fading edge, 3: a scope's solid outside, 0: none.
+// The scope's thick crosshair bars are solid black quads too (alpha 160), drawn before the mask and
+// reaching past the screen: kept with it while a mask was drawn in the last 6 retraces - laid out as HUD pieces,
+// the right one went to the screen's edge with the weapon window (the user's recording: "the
+// crosshair blinks" while looking through the weapons in the scope).
+// Its thin crosshair lines are four GX lines of two points in the same pass (black, alpha 160,
+// inside the screen): kept too while a mask was drawn lately. The horizontal one lies within the
+// weapon window's description panel in 4:3 terms, and went to the edge with it whenever the panel
+// showed - on and off as the player went through the weapons (the user's recording, 2026-11-27).
+// 1: the crawl view's ring, 2: a scope's fading edge (or its crosshair), 3: a scope's solid
+// outside, 0: none.
 int ringKind(const u8* p, u32 len) {
-    if ((p[0] & 0xF8) != 0x80 || be16(p + 1) != 4 || s_vcdLo != 0x2200 || (s_vcdHi & 0xFFFF) != 1) return 0;
+    if (s_vcdLo != 0x2200 || (s_vcdHi & 0xFFFF) != 1) return 0;
+    if ((p[0] & 0xF8) == 0xA8 && be16(p + 1) == 2 && scopeRecently()) {
+        const u32 A = s_vatA[p[0] & 7];
+        if ((A & 1) || ((A >> 1) & 7) != 3 || ((A >> 14) & 7) != 5 || len != 3 + 2 * 12) return 0;
+        const u8* c0 = p + 3 + 4;
+        const u8* c1 = p + 3 + 12 + 4;
+        return !c0[0] && !c0[1] && !c0[2] && !c1[0] && !c1[1] && !c1[2] && c0[3] == c1[3] ? 2 : 0;
+    }
+    if ((p[0] & 0xF8) != 0x80 || be16(p + 1) != 4) return 0;
     const u32 A = s_vatA[p[0] & 7];
     if ((A & 1) || ((A >> 1) & 7) != 3 || ((A >> 14) & 7) != 5 || len != 3 + 4 * 12) return 0;
     u8 a[4];
@@ -991,12 +1012,12 @@ int ringKind(const u8* p, u32 len) {
     if (a[0] != a[1] || a[2] != a[3]) return 0;
     if ((a[0] == 0x00 && a[2] == 0xA0) || (a[0] == 0xA0 && a[2] == 0xFF)) return 1;
     if (a[0] == 0x00 && a[2] == 0xFF) return 2;
-    if (a[0] == 0xFF && a[2] == 0xFF && ((A >> 4) & 0x1F) == 0) {
+    if (a[0] == a[2] && (a[0] == 0xFF || scopeRecently()) && ((A >> 4) & 0x1F) == 0) {
         // solid black: only a quad reaching past the 512x448 frame (GS units, 1/16 pixel) - not
         // the radar's box or a panel
         for (u32 i = 0; i < 4; i++) {
             const s16 x = s16(be16(p + 3 + i * 12)), y = s16(be16(p + 3 + i * 12 + 2));
-            if (x < -256 || x > 8192 + 256 || y < -256 || y > 7168 + 256) return 3;
+            if (x < -256 || x > 8192 + 256 || y < -256 || y > 7168 + 256) return a[0] == 0xFF ? 3 : 2;
         }
     }
     return 0;
@@ -1746,6 +1767,7 @@ void onCommand(const u8* p, u32 len) {
                     static int logs = 0;
                     if (logs < 3 && ++logs) logf("gfx", "scope mask: %u draws (kept round at 4:3)", s_scopeDraws);
                 }
+                if (s_scopeDraws) s_scopeSeenAt = std::max(viRetraceCount(), 1u);
                 s_ringDraws = s_scopeDraws = 0;
             }
             return;

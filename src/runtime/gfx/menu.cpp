@@ -1396,14 +1396,18 @@ void pageCheats(settings::Settings& s) {
             s_changed = true;
         }
     };
-    char help[192];
+    char help[320];
     heading("WEAPONS");
-    allRow("Every weapon", s.cheatWeapons, std::size(cheats::kWeapons), "Turns every weapon below on or off.");
+    // (the PSG1 before Meryl is shot: Sniper Wolf's fight starts at once and the passage stays shut
+    // until she is beaten - the user's game, 2026-11-27)
+    allRow("Every weapon", s.cheatWeapons, std::size(cheats::kWeapons),
+           "Turns every weapon below on or off. A weapon the story has not given Snake yet can start a fight "
+           "early and leave the game stuck: with the PSG1, Sniper Wolf's fight starts at once.");
     for (size_t i = 0; i < std::size(cheats::kWeapons); i++) {
         const auto& g = cheats::kWeapons[i];
         snprintf(help, sizeof help,
                  "Snake gets this weapon, its ammo kept at the most it holds (%d). Turning this off leaves it "
-                 "with him.",
+                 "with him. Before the story gives it, it can start a fight early and leave the game stuck.",
                  g.amount);
         bitRow(g.label, s.cheatWeapons, i, help);
     }
@@ -2544,6 +2548,32 @@ void pageControls() {
             s_changed = true;
         }
     }
+    {
+        settings::Settings& st = settings::get();
+        const bool sel = rowBegin("Keyboard layout",
+                                  "The keyboard and mouse as in Metal Gear Solid 2 (Master Collection). Layout B: Space "
+                                  "crawl, F punch, E action, left click weapon, wheel click or C first person view, Q / R "
+                                  "items / weapons (tap to switch, hold for the window), 2 pause, 1 or Tab codec. Layout A: "
+                                  "Space crawl, H punch, E action, U weapon, F first person view, 1 / 2 items / weapons, Tab "
+                                  "pause, Esc codec. Both: WASD move, Left Shift + WASD walk, I / J / K / L corner view, the "
+                                  "mouse looks around in first person; in menus H or Enter confirms, Space or Backspace "
+                                  "cancels. GameCube keys: the GameCube buttons as bound below. The game's prompts show "
+                                  "the keys while you play with the keyboard.");
+        static const char* const kNames[] = {"LAYOUT B (KEYS + MOUSE)", "LAYOUT A (KEYBOARD)", "GAMECUBE KEYS"};
+        const int cur = std::clamp(st.keyboardLayout, 0, 2);
+        const int next = choiceStep(cur, 3, selector("kblayout", kNames[cur], cur > 0, cur < 2, sel), sel);
+        if (next != cur) {
+            st.keyboardLayout = next;
+            s_changed = true;
+        }
+    }
+    if (settings::get().keyboardLayout != 2 &&
+        percentRow("Mouse look speed", settings::get().mouseSpeed,
+                   "How far the view turns for a move of the mouse in first-person view (up to the game's own most, "
+                   "about 200 degrees a second; a faster move catches up over the next frames). Invert Y axis below "
+                   "flips the mouse's up and down too.",
+                   25, 400, 5))
+        s_changed = true;
     heading("CONTROL STICK");
     {
         settings::Settings& st = settings::get();
@@ -2725,6 +2755,30 @@ void pageControls() {
         if (pressed && idle) s_pendingHotkey = a;  // listens once the click / A / Enter is released
         if (idle && (ImGui::IsItemClicked(ImGuiMouseButton_Right) || (sel && s_in.clear))) hotkeys::clear(a, s_padDevice);
         ImGui::PopID();
+    }
+    if (!s_padDevice && settings::get().keyboardLayout != 2) {
+        // the Master Collection layouts are fixed (Konami's); GameCube keys can be bound below
+        const bool a = settings::get().keyboardLayout == 1;
+        heading(a ? "KEYBOARD: LAYOUT A" : "KEYBOARD AND MOUSE: LAYOUT B");
+        const char* const help = "Metal Gear Solid 2's Master Collection layout (Keyboard layout above). Choose GameCube "
+                                 "keys there to bind keys yourself.";
+        const std::pair<const char*, const char*> keys[] = {
+            {"Move / walk", "W A S D / LEFT SHIFT + W A S D"},
+            {"Crawl (a roll while running)", "SPACE"},
+            {"Punch", a ? "H" : "F"},
+            {"Action", "E"},
+            {"Weapon (hold to aim, let go to fire)", a ? "U" : "LEFT CLICK"},
+            {"First person view (hold)", a ? "F" : "WHEEL CLICK / C"},
+            {"Look around in first person", "MOUSE"},
+            {"Items: switch / window (hold)", a ? "1 / 9" : "Q"},
+            {"Weapons: switch / window (hold)", a ? "2 / 0" : "R"},
+            {"Corner view", "I J K L"},
+            {"Pause", a ? "TAB" : "2"},
+            {"Codec", a ? "ESC" : "1 / TAB"},
+            {"Menus: confirm / cancel", "H, ENTER / SPACE, BACKSPACE"},
+        };
+        for (const auto& [what, key] : keys) infoRow(what, key, help, kText);
+        return;
     }
     heading("GAMECUBE CONTROLLER");
     for (int i = 0; i < int(rows.size()); i++) {

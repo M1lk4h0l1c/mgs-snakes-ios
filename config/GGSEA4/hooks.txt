@@ -56,3 +56,6 @@ hle     OverlayDraw
 
 # Psycho Mantis reads the memory card: the games and saves he finds as set (src/runtime/hle_game.cpp)
 hle     MantisReadCard
+
+# Pass the torture: the torture's own life kept full while the cheat is on (src/runtime/hle_game.cpp)
+hle     TortureUpdate

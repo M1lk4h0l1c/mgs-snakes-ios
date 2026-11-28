@@ -427,6 +427,23 @@ void setDisc(const std::string& discPath) {
     if (settings::get().achievements) startHash();
 }
 
+// The set's rich presence (built from game memory, like its achievements) in the log when it
+// changes, at most once every 10 s: whether the memory the set reads holds what it expects (a
+// location that matches the game's) - when achievements do not unlock, the first thing to know.
+void logRichPresence() {
+    static u32 last = 0;
+    static std::string shown;
+    static int lines = 0;
+    const u32 now = viRetraceCount();
+    if (lines >= 300 || (last && now - last < 600)) return;
+    char buf[256];
+    if (rc_client_get_rich_presence_message(s_client, buf, sizeof buf) == 0 || shown == buf) return;
+    shown = buf;
+    last = now;
+    lines++;
+    logf("ra", "rich presence: %s", buf);
+}
+
 void frame() {
     if (!s_client) return;
     std::vector<std::function<void()>> replies;
@@ -438,8 +455,12 @@ void frame() {
     webLoginPoll();
     if (!settings::get().achievements) return;
     startGame();  // once both the login and the hash are there
-    if (rc_client_is_game_loaded(s_client)) rc_client_do_frame(s_client);
-    else rc_client_idle(s_client);
+    if (rc_client_is_game_loaded(s_client)) {
+        rc_client_do_frame(s_client);
+        logRichPresence();
+    } else {
+        rc_client_idle(s_client);
+    }
 }
 
 // The launcher (gfx/menu.cpp), before the game runs: the server's replies (a login from the

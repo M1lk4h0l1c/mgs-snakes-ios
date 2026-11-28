@@ -105,6 +105,8 @@ void set(const std::string& key, const std::string& value) {
             if (value == kMantisSavesNames[i]) s.mantisSaves = i - 1;
     }
     else if (key == "button_layout") s.buttonLayout = value == "gamecube" ? 1 : 0;
+    else if (key == "keyboard_layout") s.keyboardLayout = value == "gamecube" ? 2 : value == "mc_a" ? 1 : 0;
+    else if (key == "mouse_speed") s.mouseSpeed = std::clamp(n, 25, 400);
     else if (key == "tile_menus") s.tileMenus = parseBool(value);
     else if (key == "game_dither") s.gameDither = parseBool(value);
     else if (key == "volume") s.volume = n < 0 ? 0 : n > 100 ? 100 : n;
@@ -258,14 +260,14 @@ std::string summary() {
              "disc_path=%s disc2_path=%s launcher=%d check_updates=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d hud_edges=%d tile_menus=%d game_dither=%d "
              "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
-             "textures_folder=%s button_layout=%s button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
+             "textures_folder=%s button_layout=%s keyboard_layout=%s mouse_speed=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.hudEdges,
              s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.controllerPort,
              kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
              s.fastDisc, s.invincible, s.passTorture, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
              s.customTextures,
              s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
-             buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, gyroModeName(s.gyroMode),
+             keyboardLayoutName(s.keyboardLayout), s.mouseSpeed, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, gyroModeName(s.gyroMode),
              s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.stateSlot, s.achievements, s.raUser.empty() ? "-" : s.raUser.c_str(),
              s.raNotifications, s.raEncore);
     // Dolphin's codes, built in
@@ -322,6 +324,10 @@ void save() {
     fprintf(f, "mantis_saves=%s\n", kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1]);
     fprintf(f, "# a controller's buttons: mgs2 (as in Metal Gear Solid 2, Master Collection) or gamecube (as bound)\n");
     fprintf(f, "button_layout=%s\n", s.buttonLayout ? "gamecube" : "mgs2");
+    fprintf(f, "# the keyboard and mouse: mc_b / mc_a (Metal Gear Solid 2 Master Collection's layout B / A) or gamecube (as bound)\n");
+    fprintf(f, "keyboard_layout=%s\n", keyboardLayoutName(s.keyboardLayout));
+    fprintf(f, "# first-person mouse look speed, percent\n");
+    fprintf(f, "mouse_speed=%d\n", s.mouseSpeed);
     fprintf(f, "tile_menus=%d\n", s.tileMenus);
     fprintf(f, "# the game's own dither pattern (made for 640x480: a grid at higher resolutions)\n");
     fprintf(f, "game_dither=%d\n", s.gameDither);
@@ -432,6 +438,8 @@ const char* aspectName(Aspect a) {
     default: return "?";
     }
 }
+
+const char* keyboardLayoutName(int layout) { return layout == 2 ? "gamecube" : layout == 1 ? "mc_a" : "mc_b"; }
 
 const char* buttonPromptsName(ButtonPrompts p) {
     switch (p) {

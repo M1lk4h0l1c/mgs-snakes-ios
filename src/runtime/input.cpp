@@ -7,6 +7,9 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_joystick.h>
+#include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_mouse.h>
+#include <aurora/aurora.h>
 #include <aurora/input.hpp>
 #include <aurora/pad.hpp>
 #include <dolphin/pad.h>
@@ -71,15 +74,22 @@ void parseScript(const char* s) {
     logf("input", "%zu scripted presses", s_script.size());
 }
 
-void defaultKeyboard() {
+// The keyboard's GameCube bindings (keyboard_layout=gamecube; the Controls page's keyboard rows): the
+// keys stand for the GameCube buttons. With the Master Collection layouts the port reads the keys
+// itself (kbmApply) and Aurora's keyboard bindings are empty.
+void defaultKeyboard(bool gamecube = true) {
     using aurora::binding::Binding;
     using aurora::binding::PhysicalInput;
     const auto& c = aurora::pad::controls();
     std::vector<Binding> keys;
+    if (!gamecube) {
+        aurora::pad::set_default_keyboard_bindings(0, std::move(keys));
+        return;
+    }
     auto key = [&](aurora::binding::ControlId target, SDL_Scancode k, float scale = 1.f) {
         keys.push_back({.input = {.control = PhysicalInput::Key{k}}, .target = target, .scale = scale});
     };
-    // Flight: WASD or the arrow keys; C-stick: IJKL.
+    // Moving: WASD or the arrow keys; C-stick: IJKL.
     key(c.leftX, SDL_SCANCODE_A, -1.f);
     key(c.leftX, SDL_SCANCODE_D, 1.f);
     key(c.leftY, SDL_SCANCODE_W, 1.f);
@@ -522,6 +532,9 @@ JoystickAccess::~JoystickAccess() {
 }
 
 bool s_pads = false;  // Aurora PAD available (not with R2_NO_GFX)
+namespace {
+void parseKeyScript();  // (the keyboard and mouse, below)
+}
 
 void init(bool pads) {
     s_pads = pads;
@@ -547,6 +560,7 @@ void init(bool pads) {
         scanTest();
     }
     if (const char* s = getenv("R2_INPUT")) parseScript(s);
+    parseKeyScript();
     s_ready = true;
 }
 
@@ -782,9 +796,260 @@ void applyPulse(PADStatus& p) {
 
 }  // namespace
 
+// --- the keyboard and mouse (settings keyboard_layout) -----------------------------------------
+// Metal Gear Solid 2 in the Master Collection on PC (Konami's manual, its keyboard page: layouts A
+// and B), each key on the same move here - in play: Space crawl (X: crouch; while running a roll),
+// punch (B), E action (Y), the weapon (A: held raises it, let go fires), first person view (Z, held),
+// the item / weapon keys (L / R: a tap the quick change, held the window), pause (as Menu: the game's
+// Start + B) and the codec (as View: Start + A); WASD move, Left Shift + WASD walk, I / J / K / L the
+// C-stick (the corner view; the Master Collection's right stick keys). Menus as the Master
+// Collection's: WASD the cursor, H / Enter confirm (A), Space / Backspace cancel (B); the pause key
+// is Start there (cutscenes) and closes the codec. In the title stage Enter sends Start, then A:
+// "PRESS START" takes Start only (A did nothing there) and its menu A only (Start alone and A with
+// Start did nothing there); Start then A passes the title (the A comes while the menu fades in and
+// is not taken) and confirms in the menu (tested, 2026-11-27). The mouse looks around in first person
+// (both layouts; the view turns by as much as the mouse moved, through the game's own stick
+// response, and the pointer is held in the window meanwhile). Not here: the Master Collection's
+// lock-on (M / V) and ready / unready weapon (N / right click) - The Twin Snakes raises the weapon
+// while its button is held and fires when it is let go, so a weapon held ready would fire on putting
+// it away - its pause menu (F + M), the coolant spray and the blade.
+namespace {
+struct KbmKeys {
+    SDL_Scancode punch, first, weapon, items[2], weapons[2], pause, codec[2];
+    bool mouse;  // the left click is the weapon and the wheel click first person (layout B)
+};
+// Layout A: punch H, first person F, weapon U, items 1 / 9, weapons 2 / 0, pause Tab, codec Esc
+constexpr KbmKeys kLayoutA{SDL_SCANCODE_H,
+                           SDL_SCANCODE_F,
+                           SDL_SCANCODE_U,
+                           {SDL_SCANCODE_1, SDL_SCANCODE_9},
+                           {SDL_SCANCODE_2, SDL_SCANCODE_0},
+                           SDL_SCANCODE_TAB,
+                           {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_UNKNOWN},
+                           false};
+// Layout B: punch F, first person C (or the wheel click), weapon the left click, items Q, weapons R,
+// pause 2, codec 1 / Tab
+constexpr KbmKeys kLayoutB{SDL_SCANCODE_F,
+                           SDL_SCANCODE_C,
+                           SDL_SCANCODE_UNKNOWN,
+                           {SDL_SCANCODE_Q, SDL_SCANCODE_UNKNOWN},
+                           {SDL_SCANCODE_R, SDL_SCANCODE_UNKNOWN},
+                           SDL_SCANCODE_2,
+                           {SDL_SCANCODE_1, SDL_SCANCODE_TAB},
+                           true};
+constexpr float kWalk = 0.4f;  // Left Shift: the stick's share (Snake walks)
+// first-person view: the game turns 38 units (of 4096 a circle) a frame at a clamped stick of 59 and in
+// proportion below (measured, gyro.cpp); the mouse moves 0.5 units a count at 100%
+constexpr float kUnitsPerStick = 38.f / 59.f, kUnitsPerCount = 0.5f;
+
+bool s_kbmActive = false;  // the keyboard or mouse was used last (prompts, the mouse held in the window)
+bool s_relative = false;
+float s_lookX = 0.f, s_lookY = 0.f;  // mouse movement not yet turned (game units)
+
+// R2_KEY_SCRIPT="<seconds>:<key>[*<seconds held>],..." (automated runs): keys by SDL scancode name
+// (Space, Tab, Escape, U, Left Shift, W, ...), lmb / rmb / mmb, mx<n> / my<n> (the mouse moved n counts a
+// poll while held); seconds from the first poll; held 0.2 s unless given.
+struct KeyPress {
+    double at, len;
+    int code;  // a scancode, or -1 / -2 / -3 the left / right / middle button, -4 mouse x, -5 mouse y
+    float amount = 0.f;
+};
+std::vector<KeyPress> s_keyScript;
+double keyScriptTime() {
+    static const u64 t0 = tbNow();
+    return double(tbNow() - t0) / double(kTbClock);
+}
+void parseKeyScript() {
+    const char* s = getenv("R2_KEY_SCRIPT");
+    while (s && *s) {
+        char* end;
+        const double at = strtod(s, &end);
+        if (*end != ':') break;
+        s = end + 1;
+        std::string name;
+        while (*s && *s != '*' && *s != ',') name += *s++;
+        double len = 0.2;
+        if (*s == '*') len = strtod(s + 1, const_cast<char**>(&s));
+        KeyPress k{at, len, 0};
+        if (name == "lmb") k.code = -1;
+        else if (name == "rmb") k.code = -2;
+        else if (name == "mmb") k.code = -3;
+        else if (name.size() > 2 && name[0] == 'm' && (name[1] == 'x' || name[1] == 'y')) {
+            k.code = name[1] == 'x' ? -4 : -5;
+            k.amount = float(atof(name.c_str() + 2));
+        } else k.code = int(SDL_GetScancodeFromName(name.c_str()));
+        if (k.code != int(SDL_SCANCODE_UNKNOWN)) s_keyScript.push_back(k);
+        else logf("input", "R2_KEY_SCRIPT: no key '%s'", name.c_str());
+        while (*s == ',') s++;
+    }
+    if (!s_keyScript.empty()) logf("input", "%zu scripted keys (R2_KEY_SCRIPT)", s_keyScript.size());
+}
+bool scriptHeld(int code) {
+    const double t = keyScriptTime();
+    for (const auto& k : s_keyScript)
+        if (k.code == code && t >= k.at && t < k.at + k.len) return true;
+    return false;
+}
+float scriptMotion(int code) {
+    const double t = keyScriptTime();
+    float m = 0.f;
+    for (const auto& k : s_keyScript)
+        if (k.code == code && t >= k.at && t < k.at + k.len) m += k.amount;
+    return m;
+}
+
+void setRelative(bool on) {
+    if (on == s_relative) return;
+    s_relative = on;
+    if (SDL_Window* w = aurora_get_window()) SDL_SetWindowRelativeMouseMode(w, on);
+}
+
+// a stick count of the game's (signed, after its clamp's 15) from the movement waiting in acc
+int takeLook(float& acc) {
+    const int c = int(std::clamp(std::lround(acc / kUnitsPerStick), -59l, 59l));
+    acc -= float(c) * kUnitsPerStick;
+    return c;
+}
+
+// port 1 from the keyboard and mouse; padActive: the controller was used this poll
+void kbmApply(PADStatus& p, bool muted, bool padActive) {
+    const auto& st = settings::get();
+    static int applied = -1;
+    if (st.keyboardLayout != applied) {
+        applied = st.keyboardLayout;
+        defaultKeyboard(applied == 2);
+        logf("input", "keyboard and mouse: %s", applied == 2   ? "the GameCube buttons as bound"
+                                                : applied == 1 ? "Master Collection layout A (keyboard; the mouse looks in first person)"
+                                                               : "Master Collection layout B (keyboard and mouse)");
+    }
+    float mdx = 0.f, mdy = 0.f;
+    const SDL_MouseButtonFlags mb = SDL_GetRelativeMouseState(&mdx, &mdy);  // (also gathers the motion since the last poll)
+    if (applied == 2) {
+        s_kbmActive = false;
+        setRelative(false);
+        return;
+    }
+    const KbmKeys& k = applied == 1 ? kLayoutA : kLayoutB;
+    SDL_Window* win = aurora_get_window();
+    const bool focus = win && SDL_GetKeyboardFocus() == win;
+    const bool* ks = SDL_GetKeyboardState(nullptr);
+    auto key = [&](SDL_Scancode sc) {
+        return sc != SDL_SCANCODE_UNKNOWN && ((focus && ks && ks[sc]) || (!s_keyScript.empty() && scriptHeld(int(sc))));
+    };
+    auto button = [&](int code, SDL_MouseButtonFlags mask) {
+        return (focus && (mb & mask)) || (!s_keyScript.empty() && scriptHeld(code));
+    };
+    if (!s_keyScript.empty()) {
+        mdx += scriptMotion(-4);
+        mdy += scriptMotion(-5);
+    } else if (!focus) {
+        mdx = mdy = 0.f;
+    }
+    const bool lmb = button(-1, SDL_BUTTON_LMASK), mmb = button(-3, SDL_BUTTON_MMASK);
+    static const SDL_Scancode kWatched[] = {SDL_SCANCODE_W,      SDL_SCANCODE_A,      SDL_SCANCODE_S,         SDL_SCANCODE_D,
+                                            SDL_SCANCODE_SPACE,  SDL_SCANCODE_E,      SDL_SCANCODE_RETURN,    SDL_SCANCODE_BACKSPACE,
+                                            SDL_SCANCODE_I,      SDL_SCANCODE_J,      SDL_SCANCODE_K,         SDL_SCANCODE_L,
+                                            SDL_SCANCODE_LSHIFT, SDL_SCANCODE_KP_ENTER};
+    bool used = lmb || mmb || std::fabs(mdx) + std::fabs(mdy) > 3.f;
+    for (SDL_Scancode sc : kWatched) used |= key(sc);
+    for (SDL_Scancode sc : {k.punch, k.first, k.weapon, k.items[0], k.items[1], k.weapons[0], k.weapons[1], k.pause, k.codec[0],
+                            k.codec[1], SDL_SCANCODE_H})
+        used |= key(sc);
+    if (used != padActive && (used || padActive)) {
+        const bool now = used;
+        if (now != s_kbmActive) {
+            static int lines = 0;
+            if (lines++ < 40) logf("input", "prompts and controls follow the %s", now ? "keyboard and mouse" : "controller");
+            s_kbmActive = now;
+        }
+    }
+    const bool menu = gfx::menuOpen();
+    const bool play = gameInPlay() && gfx::frameHadWorld();
+    const bool codec = !play && codecOpen();
+    const bool look = play && firstPersonAim() && !menu;
+    setRelative(look && focus && s_kbmActive);
+    if (!look) s_lookX = s_lookY = 0.f;
+    // the pause and codec keys act when pressed (not with Alt: Alt + Tab), and not for a press the
+    // menu had (Esc closes it: still held after, it is no codec press)
+    static bool pauseWas = false, codecWas = false;
+    const bool alt = focus && (SDL_GetModState() & SDL_KMOD_ALT);
+    const bool pause = !alt && key(k.pause), codecKey = !alt && (key(k.codec[0]) || key(k.codec[1]));
+    const bool pausePressed = pause && !pauseWas, codecPressed = codecKey && !codecWas;
+    pauseWas = pause;
+    codecWas = codecKey;
+    if (menu) return;  // (the menu has them; port 1 is left alone)
+    if (p.err != PAD_ERR_NONE) {  // (no controller: the keyboard is port 1's)
+        p = PADStatus{};
+        p.err = PAD_ERR_NONE;
+    }
+    // WASD: the control stick (full on the diagonal too: the game's octagon), Left Shift walks
+    float x = float(key(SDL_SCANCODE_D)) - float(key(SDL_SCANCODE_A)), y = float(key(SDL_SCANCODE_W)) - float(key(SDL_SCANCODE_S));
+    if (x != 0.f || y != 0.f) {
+        const float n = std::sqrt(x * x + y * y), m = key(SDL_SCANCODE_LSHIFT) ? kWalk : 1.f;
+        p.stickX = stickRaw(x / n * m, kStickMax);
+        p.stickY = stickRaw(y / n * m, kStickMax);
+    }
+    const float cx = float(key(SDL_SCANCODE_L)) - float(key(SDL_SCANCODE_J)), cy = float(key(SDL_SCANCODE_I)) - float(key(SDL_SCANCODE_K));
+    if (cx != 0.f || cy != 0.f) {
+        p.substickX = stickRaw(cx, kSubMax);
+        p.substickY = stickRaw(cy, kSubMax);
+    }
+    // the mouse in first-person view: what it moved, turned at the game's rate (up to its most a frame;
+    // the rest the next frames, at most four frames' worth)
+    if (look) {
+        const float units = kUnitsPerCount * float(std::clamp(st.mouseSpeed, 25, 400)) / 100.f, most = 4.f * 38.f;
+        s_lookX = std::clamp(s_lookX + mdx * units, -most, most);
+        s_lookY = std::clamp(s_lookY + (st.invertY ? mdy : -mdy) * units, -most, most);
+        if (const int c = takeLook(s_lookX)) p.stickX = s8(c > 0 ? kStickDead + c : -(kStickDead - c));
+        if (const int c = takeLook(s_lookY)) p.stickY = s8(c > 0 ? kStickDead + c : -(kStickDead - c));
+    }
+    if (muted) return;
+    u16 b = 0;
+    if (play) {
+        if (key(SDL_SCANCODE_SPACE)) b |= PAD_BUTTON_X;  // crawl
+        if (key(k.punch)) b |= PAD_BUTTON_B;
+        if (key(SDL_SCANCODE_E)) b |= PAD_BUTTON_Y;  // action
+        if (key(k.weapon) || (k.mouse && lmb)) b |= PAD_BUTTON_A;
+        if (key(k.first) || (k.mouse && mmb)) b |= PAD_TRIGGER_Z;
+        if (key(k.items[0]) || key(k.items[1])) {
+            b |= PAD_TRIGGER_L;
+            p.triggerLeft = 200;
+        }
+        if (key(k.weapons[0]) || key(k.weapons[1])) {
+            b |= PAD_TRIGGER_R;
+            p.triggerRight = 200;
+        }
+        if (pausePressed) startPulse(PAD_BUTTON_START, PAD_BUTTON_B, "pause key: pause");
+        if (codecPressed) codecPress();
+    } else {
+        const bool enter = key(SDL_SCANCODE_RETURN) || key(SDL_SCANCODE_KP_ENTER), title = gameInTitle();
+        static bool enterWas = false;
+        static int titleEnter = -1;  // frames into the title's Enter: Start 0-3, A 6-12
+        if (title && enter && !enterWas && titleEnter < 0) titleEnter = 0;
+        enterWas = enter;
+        if (titleEnter >= 0) {
+            if (titleEnter < 4) b |= PAD_BUTTON_START;
+            else if (titleEnter >= 6) b |= PAD_BUTTON_A;
+            if (++titleEnter > 12) titleEnter = -1;
+        }
+        if (key(SDL_SCANCODE_H) || (enter && !title)) b |= PAD_BUTTON_A;
+        if (key(SDL_SCANCODE_SPACE) || key(SDL_SCANCODE_BACKSPACE)) b |= PAD_BUTTON_B;
+        if (codec) {
+            if (pausePressed || codecPressed) startPulse(PAD_BUTTON_START, PAD_BUTTON_A, "close the codec");
+        } else if (pause) {
+            b |= PAD_BUTTON_START;
+        }
+    }
+    p.button |= b;
+}
+}  // namespace
+
 void codecPress() {
     if (s_pulse.frame < 0) startPulse(PAD_BUTTON_START, PAD_BUTTON_A, "View: codec");
 }
+
+bool kbmPromptsInUse() { return settings::get().keyboardLayout != 2 && s_kbmActive; }
+int kbmLayout() { return settings::get().keyboardLayout == 1 ? 1 : 0; }
 
 bool mgs2LayoutInUse() { return settings::get().buttonLayout == 0 && s_physValid; }
 
@@ -839,6 +1104,12 @@ void poll() {
         shape();
         gyro::apply(st[0], false);
     }
+    // the controller in use this poll (its buttons, a stick or a trigger pushed well out): the
+    // prompts and the mouse follow whichever was used last (kbmApply)
+    const bool padActive = s_physValid && st[0].err == PAD_ERR_NONE &&
+                           (s_phys || (st[0].button & 0x1F7F) || std::abs(int(st[0].stickX)) > 50 || std::abs(int(st[0].stickY)) > 50 ||
+                            std::abs(int(st[0].substickX)) > 50 || std::abs(int(st[0].substickY)) > 50 ||
+                            st[0].triggerLeft > 100 || st[0].triggerRight > 100);
     // a hotkey's modifier (Back) is down, or a hotkey just fired: its buttons are not the game's
     const bool muted = hotkeys::muteGame();
     if (muted)
@@ -847,6 +1118,7 @@ void poll() {
             e.triggerLeft = e.triggerRight = 0;
         }
     if (s_pads) mgs2Layout(st[0], muted);
+    if (s_pads) kbmApply(st[0], muted, padActive);
     const bool pulsing = s_pulse.frame >= 3 && s_pulse.frame < 10;
     applyPulse(st[0]);
     if (s_layoutTestLog >= 0 || (s_layoutTestAt >= 0 && pulsing && s_pulse.frame == 6)) {

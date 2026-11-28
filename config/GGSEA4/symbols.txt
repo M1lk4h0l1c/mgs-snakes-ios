@@ -89,5 +89,6 @@
 # card, [1] this game's saves, [2] their files, [3..6] Melee / Sunshine / Wind Waker / Eternal Darkness
 # files; the scan 7F31C3B4 -> 7F31C158 probe + mount, 7F31C0A8 this game's files, 7F31BFB4 the four
 # games, codes at 7F489CF0)
+7F0A41E4 TortureUpdate           # (object r3, every frame of Ocelot's torture): its life +0x5F2 -> the record's +0x11E
 7F04E08C MantisReadCard          # (actor r3, r4 0 at the first call): his lines on the results, then saves (record +0x15E) > 8 or not
 8055774E FirstPersonYaw          # (bss) s16: stick right lowers it; at most ~38 a frame (200 deg/s), linear in the clamped stick to ~58 of 72

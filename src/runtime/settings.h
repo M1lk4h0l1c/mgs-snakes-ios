@@ -64,6 +64,12 @@ struct Settings {
     // crouches, X uses the weapon, Menu pauses, View opens the codec; menus A confirm, B cancel - read
     // by position on any controller; 1 the GameCube buttons as bound (the Controls page's rows)
     int buttonLayout = 0;
+    // The keyboard and mouse (input.cpp kbm): 0 Metal Gear Solid 2's Master Collection layout B (keyboard
+    // and mouse: the weapon on the left click, first person on the wheel click or C, the view with the
+    // mouse), 1 its layout A (keyboard; the mouse looks in first person), 2 the GameCube buttons as bound
+    // (the Controls page's keyboard rows). mouseSpeed: first-person mouse look, percent of the default.
+    int keyboardLayout = 0;
+    int mouseSpeed = 100;  // 25..400
     bool tileMenus = true;  // widescreen: menu backgrounds continue into the sides
     // The game's own dither: a screen-space texture blended over every frame, sized for 640x480;
     // above that it shows as a coarse grid (the Hoth sky). Off like Dolphin's "Disable Dithering" code.
@@ -185,6 +191,7 @@ std::string summary();  // every setting on one line (the session log)
 const char* resolutionName(Resolution r);
 const char* aspectName(Aspect a);
 const char* buttonPromptsName(ButtonPrompts p);  // as settings.ini writes it
+const char* keyboardLayoutName(int layout);    // as settings.ini writes it (mc_b, mc_a, gamecube)
 const char* gyroModeName(GyroMode m);
 const char* speakersName(Speakers s);  // as settings.ini writes it
 const char* stickCurveName(StickCurve c);  // as settings.ini writes it

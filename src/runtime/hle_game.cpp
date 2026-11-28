@@ -236,6 +236,8 @@ std::string gameStateText() {
 bool s_inPlay = false;
 bool gameInPlay() { return s_inPlay; }
 bool s_inScene = false;  // a cutscene or event stage (demo*): the torture cheat works there too
+bool s_inTitle = false;  // the title stage (n_*: the title screen and its menus)
+bool gameInTitle() { return s_inTitle; }
 
 // The codec: XfbToTexture snapshots the frame on screen as it opens (its background), and it is
 // on screen until a frame draws the 3D scene again (it is all 2D; 30 retraces' grace for the
@@ -261,11 +263,10 @@ bool codecOpen() {
 // too; so is its grip time (+0x158, counting down while he hangs) and the magazine in hand.
 // Dolphin's code list for this game (GGSEA4.ini) names the same places. The stealth suit and the
 // bandana (the game's rewards for finishing it) are items 8 and 32: given while the cheat is on.
-// Pass the torture (pass_torture): Ocelot's torture drains the life Snake's LIFE bar shows, and he
-// dies when it runs out; he passes a round by holding out until it ends. With the cheat his life
-// is filled every retrace in cutscene and event stages as well as in play, so he holds out with no
-// button pressed (submitting is still the player's choice). Not seen working yet: no save near the
-// torture. The log names each stage it filled Snake's life in outside play.
+// Pass the torture (pass_torture): Ocelot's torture (stage area16a, in play) drains Snake's life and
+// he dies when it runs out; he passes a round by holding out until it ends. The life it drains is a
+// field of the torture's own object (hle_TortureUpdate below): the record and the actor only show
+// copies of it there. Here the cheat also keeps the record's life full in cutscene stages.
 constexpr u32 kLife = 0x11E, kLifeMax = 0x120, kO2 = 0x122, kO2Max = 0x124, kAmmoInRecord = 0x2D4;
 constexpr u32 kActorLife = 0x5B2, kActorGrip = 0x158;
 constexpr int kWeapons = 22;  // weapon slots: M9 1, SOCOM 3, ... FAMAS 18, PSG1-T 19, book 21
@@ -414,6 +415,36 @@ void cheatsTick() {
     if (s.rankNoRations && rd16(rec + kRationsUsed) != 0) wr16(rec + kRationsUsed, 0);
 }
 
+// --- Ocelot's torture ----------------------------------------------------------------------------
+// TortureUpdate (7F0A41E4; r3 the torture's object, every frame of it) copies the object's life
+// (+0x5F2) into the status record's life (7F0A43C4), and the LIFE gauge and Snake's actor copy that:
+// the cheats' writes to the record and the actor were undone every frame and the counter ran down
+// to the end (the user's state, 2026-11-27: 100 -> 92 -> ... -> -45 with pass_torture on). With the
+// cheat on, the field is filled before and after each update while Snake is alive: verified on the
+// user's state with that field held full from outside - the rounds end ("Oh, we're not finished
+// yet", then "You're a strong man ... that's enough for now") with no button pressed.
+constexpr u32 kTortureLife = 0x5F2;
+void hle_TortureUpdate(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("TortureUpdate"));
+    if (!orig) fatal("hle_TortureUpdate: TortureUpdate is not hooked at its symbols.txt address");
+    const u32 obj = c.r[3];
+    const bool on = settings::get().passTorture && isMem1(obj) && isMem1(obj + kTortureLife + 2);
+    const u32 rec = on ? statusRecord() : 0;
+    const s16 most = rec ? rd16s(rec + kLifeMax) : 0;
+    const auto fill = [&] {
+        const s16 life = rd16s(obj + kTortureLife);
+        if (life > 0 && life < most) wr16(obj + kTortureLife, u16(most));
+    };
+    static u32 s_logged = 0;
+    if (most > 0 && obj != s_logged) {
+        s_logged = obj;
+        logf("cheat", "pass the torture: the torture's life (object %08X) kept at %d", obj, most);
+    }
+    if (most > 0) fill();
+    orig(c);
+    if (most > 0) fill();
+}
+
 // --- Psycho Mantis reads the memory card ---------------------------------------------------------
 // As his fight begins, his actor (0x710 bytes) has the game scan both memory card slots (7F31C3B4
 // starts it: 7F31C158 probes and mounts, 7F31C0A8 counts this game's files, 7F31BFB4 the files of
@@ -492,6 +523,7 @@ void gameStateTick() {
         const char* kind = stageKind(cur);
         s_inPlay = !strcmp(kind, "in play");
         s_inScene = !strcmp(kind, "cutscene");
+        s_inTitle = !strcmp(kind, "title and menus");
         gfx::setHudAnchoring(settings::get().hudEdges && (s_inPlay || !strcmp(kind, "cutscene")));
     }
     const std::string now = areaText();
