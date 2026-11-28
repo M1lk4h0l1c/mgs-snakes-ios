@@ -1,0 +1,22 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -730,12 +730,18 @@
+   bool known = false;
+ };
+ std::unordered_map<u64, XPlace> sXPlaces;
++u32 sXPlacesSwept = ~0u; // the display copy of the last sweep
+ bool x_place_known(float minX, float maxX) noexcept {
+   const auto q = [](float v) { return static_cast<u64>(static_cast<uint32_t>(static_cast<int32_t>(std::lround(v * 2048.f)))); };
+   const u32 now = g_gxState.dispCopyCount;
+   // (snow and other particles are 2D pieces at new places every frame: places not held lately go,
+   // the known ones stay - emptying all of it made the Stinger's sight jump back to its 4:3 layout)
+-  if (sXPlaces.size() > 4096) {
++  // At most one sweep a display copy: once the places held lately and the known ones passed the
++  // limit, a sweep for every piece walked the whole table thousands of times a frame (The Twin
++  // Snakes' Heliport in the snow, first-person view: 60 -> 26 fps on a Steam Deck after ~35 s,
++  // x_place_known 23% of the game's time).
++  if (sXPlaces.size() > 4096 && sXPlacesSwept != now) {
++    sXPlacesSwept = now;
+     std::erase_if(sXPlaces, [now](const auto& e) { return !e.second.known && now - e.second.copy > 4; });
+     if (sXPlaces.size() > 6144) {
+       std::erase_if(sXPlaces, [](const auto& e) { return !e.second.known; });
