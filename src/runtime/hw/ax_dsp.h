@@ -13,5 +13,9 @@ bool axDspActive();
 // command list was processed (the caller posts it with a DSP interrupt).
 bool axDspMail(u32 mail, u32& reply);
 std::string axDspStats();  // lists and voice frames since the last call
+// The discrete channels of an output block (5.1 / 7.1 output), found by the AI DMA's stereo data,
+// as musyxDiscreteBlock: per frame FL, FR, rear L, rear R, back L, back R, side L, side R. The rear
+// is there in the game's Pro Logic II mode; otherwise the front pair is the stereo.
+const s16* axDiscreteBlock(const u8* stereo, u32 frames);
 
 }  // namespace rt

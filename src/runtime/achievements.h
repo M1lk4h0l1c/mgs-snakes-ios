@@ -16,6 +16,9 @@ namespace rt::ra {
 void init(const std::string& discPath);  // main.cpp, after the settings (the disc may come later)
 void setDisc(const std::string& discPath);  // the launcher's choice when init had none
 void frame();                            // hw.cpp onVi: replies, then rc_client_do_frame
+// The set's rich presence's area (its map marker's text: "Tank Hangar"); "" when the set is not
+// loaded or names none (discord.cpp: for stages the port has no area name for)
+std::string richPresenceArea();
 void idle();                             // the launcher (no game running yet): replies, rc_client_idle
 
 // save states: the achievements' progress travels with them
@@ -41,6 +44,14 @@ void login(const std::string& user, const std::string& password);
 void logout();
 bool importDolphinLogin(std::string& message);  // Dolphin's RetroAchievements.ini (user + token)
 bool dolphinLoginAvailable();
+// Sign-in in the player's browser (ra_web_login.cpp): a page served on 127.0.0.1 for 10 minutes;
+// the name and password typed there (or filled in by a password manager) go to login() on the
+// game's thread.
+bool webLoginStart(std::string& url, std::string& error);  // starts it (or keeps it): its address
+void webLoginStop();
+bool webLoginRunning();
+void webLoginPoll();                                     // frame / idle: a login the page sent
+void webLoginResult(bool ok, const std::string& text);  // onLogin: what the page shows next
 
 struct Achievement {
     uint32_t id = 0;

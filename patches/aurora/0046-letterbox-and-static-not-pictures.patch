@@ -1,0 +1,63 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -509,8 +509,32 @@ ProjScale letterbox_picture_scale(float k, float v) noexcept {
+ // logo: one 512x448 image on one quad) keeps its 4:3 shape, centered, like other 2D; the sides
+ // show the clear color. Full-screen draws with small textures (filters, noise) or with copies
+ // of the frame (blur, glow, distortion) still cover the widened target.
+-bool whole_frame_picture(float minY, float maxY) noexcept {
+-  if (minY > -0.95f || maxY < 0.95f) {
++// Only in a frame without the 3D scene, as one quad, and with a texture the TEV reads: layers over
++// a 3D scene cover it (The Twin Snakes' cutscene static samples game memory as a 512x448 image -
++// it stood in a 4:3 box over the full-width scene), and its letterbox bars, one draw of two
++// untextured quads that kept the static's texture bound, stopped at the 4:3 edges.
++u32 sPerspCopy = UINT32_MAX, sPerspDraws = 0; // perspective draws since display copy sPerspCopy
++
++void note_perspective_draw() noexcept {
++  if (sPerspCopy != g_gxState.dispCopyCount) {
++    sPerspCopy = g_gxState.dispCopyCount;
++    sPerspDraws = 0;
++  }
++  ++sPerspDraws;
++}
++
++bool frame_has_scene() noexcept { return sPerspCopy == g_gxState.dispCopyCount && sPerspDraws >= 20; }
++
++bool stage_reads_texture(const TevStage& st) noexcept {
++  const auto c = [](GXTevColorArg a) { return a == GX_CC_TEXC || a == GX_CC_TEXA; };
++  const auto& cp = st.colorPass;
++  const auto& ap = st.alphaPass;
++  return c(cp.a) || c(cp.b) || c(cp.c) || c(cp.d) || ap.a == GX_CA_TEXA || ap.b == GX_CA_TEXA || ap.c == GX_CA_TEXA ||
++         ap.d == GX_CA_TEXA;
++}
++
++bool whole_frame_picture(float minY, float maxY, u32 vtxCount) noexcept {
++  if (minY > -0.95f || maxY < 0.95f || vtxCount > 4 || frame_has_scene()) {
+     return false;
+   }
+   const auto& s = g_gxState;
+@@ -524,7 +548,7 @@ bool whole_frame_picture(float minY, float maxY) noexcept {
+   bool picture = false;
+   for (u32 i = 0; i < s.numTevStages && i < s.tevStages.size(); ++i) {
+     const auto map = static_cast<u32>(s.tevStages[i].texMapId);
+-    if (map >= GX_MAX_TEXMAP) {
++    if (map >= GX_MAX_TEXMAP || !stage_reads_texture(s.tevStages[i])) {
+       continue;
+     }
+     const auto& obj = s.loadedTextures[map];
+@@ -893,7 +917,7 @@ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize,
+     maxY = std::max(maxY, ndcY);
+   }
+   if (minX <= -0.95f && maxX >= 0.95f) {
+-    if (whole_frame_picture(minY, maxY)) {
++    if (whole_frame_picture(minY, maxY, vtxCount)) {
+       return {1.f / k, 1.f / v};
+     }
+     return {};
+@@ -1097,6 +1121,7 @@ ProjScale widescreen_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxS
+     return {};
+   }
+   if (g_gxState.projType != GX_ORTHOGRAPHIC) {
++    note_perspective_draw();
+     const ProjScale ps = perspective_scale(k, v);
+     if (std::abs(g_gxState.proj.m0[2]) < 0.01f && std::abs(g_gxState.proj.m1[2]) < 0.01f) {
+       sScenePersp = ps;

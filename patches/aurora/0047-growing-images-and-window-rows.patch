@@ -1,0 +1,212 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -533,6 +533,57 @@ bool stage_reads_texture(const TevStage& st) noexcept {
+          ap.d == GX_CA_TEXA;
+ }
+ 
++// An image kept at its 4:3 shape that then grows past the frame's sides stays at that shape (The
++// Twin Snakes' title: Start zooms its 402x104 logo toward the player; once the quad reached past
++// the 4:3 sides it counted as a full-width layer and was stretched to the wide screen - the logo
++// jumped wider from one frame to the next). One quad, a texture the TEV reads of at least 16x16
++// that is not a copy, not additive. A layer covering the frame from its first frame (backgrounds,
++// fades, filters) was never kept, so it still covers the wide screen.
++struct KeptImage {
++  const void* tex = nullptr;
++  u32 copy = 0;  // the display copy count it was last kept at
++};
++std::array<KeptImage, 16> sKeptImages{};
++u32 sKeptImageNext = 0;
++
++const void* image_texture(u32 vtxCount) noexcept {
++  const auto& s = g_gxState;
++  if (vtxCount > 4 || (s.blendMode == GX_BM_BLEND && s.blendFacDst == GX_BL_ONE)) {
++    return nullptr;
++  }
++  for (u32 i = 0; i < s.numTevStages && i < s.tevStages.size(); ++i) {
++    const auto map = static_cast<u32>(s.tevStages[i].texMapId);
++    if (map >= GX_MAX_TEXMAP || !stage_reads_texture(s.tevStages[i])) {
++      continue;
++    }
++    const auto& obj = s.loadedTextures[map];
++    if (obj.data == nullptr || s.copyTextures.contains(obj.data) || obj.width() < 16 || obj.height() < 16) {
++      return nullptr;
++    }
++    return obj.data;
++  }
++  return nullptr;
++}
++
++void note_kept_image(const void* tex) noexcept {
++  if (tex == nullptr) {
++    return;
++  }
++  for (auto& k : sKeptImages) {
++    if (k.tex == tex) {
++      k.copy = g_gxState.dispCopyCount;
++      return;
++    }
++  }
++  sKeptImages[sKeptImageNext++ % sKeptImages.size()] = {tex, g_gxState.dispCopyCount};
++}
++
++bool kept_image_recently(const void* tex) noexcept {
++  return tex != nullptr && std::any_of(sKeptImages.begin(), sKeptImages.end(), [tex](const KeptImage& k) {
++           return k.tex == tex && g_gxState.dispCopyCount - k.copy <= 2;
++         });
++}
++
+ bool whole_frame_picture(float minY, float maxY, u32 vtxCount) noexcept {
+   if (minY > -0.95f || maxY < 0.95f || vtxCount > 4 || frame_has_scene()) {
+     return false;
+@@ -593,7 +644,9 @@ struct AnchoredRect {
+   float minX, maxX, minY, maxY;
+   bool right;
+ };
+-std::array<std::vector<AnchoredRect>, 2> sAnchored; // [0] this frame, [1] the last
++// [0] this frame, [1] the last, [2] the one before: a HUD window's panel missing from a frame while
++// it changes (the weapon window's description panel as the row changes) still holds its EQUIP tab
++std::array<std::vector<AnchoredRect>, 3> sAnchored;
+ u32 sAnchoredFrame = 0;
+ 
+ // A layout drawn as single line segments (The Twin Snakes' pause screen: its frame, the brackets
+@@ -621,6 +674,7 @@ void anchored_frame() noexcept {
+     sAnchoredFrame = g_gxState.dispCopyCount;
+     std::swap(sKept[0], sKept[1]);
+     sKept[0].clear();
++    std::swap(sAnchored[1], sAnchored[2]);
+     std::swap(sAnchored[0], sAnchored[1]);
+     sAnchored[0].clear();
+     std::swap(sAnchoredLines[0], sAnchoredLines[1]);
+@@ -686,10 +740,33 @@ void note_line(float x0, float y0, float x1, float y1, bool right) noexcept {
+   lines.push_back({x0, y0, x1, y1, right});
+ }
+ 
++// A HUD window's panel (wider than 0.8, gone to the window's side) is remembered while the window
++// stays open: as the weapon window changes rows its description panel is left out for a few
++// frames and its EQUIP tab, drawn before it, came back in the middle of the screen for a frame.
++struct WindowPanel {
++  AnchoredRect rect;
++  u32 copy = 0;
++};
++std::vector<WindowPanel> sWindowPanels;
++int sWindowPanelsSide = 0;
++
+ void note_anchored(float minX, float maxX, float minY, float maxY, bool right) noexcept {
+   if (sAnchored[0].size() < 256 && maxX > minX && maxY > minY) {
+     sAnchored[0].push_back({minX, maxX, minY, maxY, right});
+   }
++  if (g_gxState.hudWindowSide != 0 && maxX - minX > 0.8f && maxY > minY) {
++    const u32 copy = g_gxState.dispCopyCount;
++    for (auto& p : sWindowPanels) {
++      if (std::abs(p.rect.minX - minX) < 0.01f && std::abs(p.rect.maxX - maxX) < 0.01f &&
++          std::abs(p.rect.minY - minY) < 0.01f && std::abs(p.rect.maxY - maxY) < 0.01f) {
++        p.copy = copy;
++        return;
++      }
++    }
++    if (sWindowPanels.size() < 8) {
++      sWindowPanels.push_back({{minX, maxX, minY, maxY, right}, copy});
++    }
++  }
+ }
+ 
+ // A draw that fills with one color: no texture, or one of at most 8x8 (games bind a small white
+@@ -738,14 +815,50 @@ bool border_of_kept(float minX, float maxX, float minY, float maxY) noexcept {
+ // equipped item's box under that). 1: right, -1: left, 0: neither.
+ int attached_side(float minX, float maxX, float minY, float maxY) noexcept {
+   constexpr float tol = 0.02f, gap = 0.03f;
++  const auto hangs = [&](const AnchoredRect& r) {
++    return minX >= r.minX - tol && maxX <= r.maxX + tol &&
++           (std::abs(maxY - r.minY) <= gap || std::abs(minY - r.maxY) <= gap);
++  };
+   for (const auto& list : sAnchored) {
+     for (const auto& r : list) {
+-      if (minX >= r.minX - tol && maxX <= r.maxX + tol &&
+-          (std::abs(maxY - r.minY) <= gap || std::abs(minY - r.maxY) <= gap)) {
++      if (hangs(r)) {
+         return r.right ? 1 : -1;
+       }
+     }
+   }
++  // the window's panel seen in the last 30 display copies (left out while it changes)
++  for (const auto& p : sWindowPanels) {
++    if (g_gxState.dispCopyCount - p.copy <= 30 && hangs(p.rect)) {
++      return p.rect.right ? 1 : -1;
++    }
++  }
++  return 0;
++}
++
++// A HUD window's grid row (The Twin Snakes' item and weapon windows: a row of 78x46 boxes, 0.31
++// high, running from the window's side across the 4:3 frame - with many items five or more
++// columns): a box-sized piece in the band of a box that went to that side (this frame or the last),
++// further along the row, goes with it. Only the first two columns reach past the middle on their
++// own; the third stayed at its 4:3 place in the middle of the screen and the fourth went to the
++// other edge (the user's recording, 2026-11-26). Thin pieces in the band (the LIFE bar over the
++// weapon window's top row) do not count; labels follow their box (contained / attached).
++int row_side(float minX, float maxX, float minY, float maxY, int ws) noexcept {
++  constexpr float tol = 0.03f;
++  const float h = maxY - minY, w = maxX - minX;
++  if (w > 0.5f) {
++    return 0;
++  }
++  for (const auto& list : sAnchored) {
++    for (const auto& r : list) {
++      const float rh = r.maxY - r.minY, rw = r.maxX - r.minX;
++      if (r.right != (ws > 0) || rh < 0.2f || rh > 0.4f || rw > 0.5f || h < rh * 0.6f) {
++        continue;
++      }
++      if (minY >= r.minY - tol && maxY <= r.maxY + tol && (ws < 0 ? minX >= r.minX : maxX <= r.maxX)) {
++        return ws;
++      }
++    }
++  }
+   return 0;
+ }
+ 
+@@ -916,10 +1029,15 @@ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize,
+     minY = std::min(minY, ndcY);
+     maxY = std::max(maxY, ndcY);
+   }
++  const void* image = image_texture(vtxCount);
+   if (minX <= -0.95f && maxX >= 0.95f) {
+     if (whole_frame_picture(minY, maxY, vtxCount)) {
+       return {1.f / k, 1.f / v};
+     }
++    if (kept_image_recently(image)) { // (an image growing past the sides: as before, kept)
++      note_kept_image(image);
++      return {1.f / k, 1.f / v};
++    }
+     return {};
+   }
+   if (v > 1.f && g_gxState.pixelFmt == GX_PF_RGB565_Z16) {
+@@ -961,6 +1079,10 @@ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize,
+     // next to the panel's right end: they go right with the list. Pieces reaching further than
+     // 0.8 to the other side (the radar, the weapon box, the credits) and centered ones (subtitles,
+     // the call prompt) go by the rules below.
++    if (g_gxState.hudWindowSide != sWindowPanelsSide) {
++      sWindowPanelsSide = g_gxState.hudWindowSide;
++      sWindowPanels.clear();
++    }
+     if (const int ws = g_gxState.hudWindowSide; ws != 0) {
+       if (ws < 0 ? (minX <= -0.40f && maxX <= 0.80f) : (maxX >= 0.40f && minX >= -0.80f)) {
+         note_anchored(minX, maxX, minY, maxY, ws > 0);
+@@ -973,6 +1095,10 @@ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize,
+         note_anchored(minX, maxX, minY, maxY, ws > 0);
+         return side > 0 ? toRight : toLeft;
+       }
++      if (row_side(minX, maxX, minY, maxY, ws) == ws) {
++        note_anchored(minX, maxX, minY, maxY, ws > 0);
++        return ws > 0 ? toRight : toLeft;
++      }
+     }
+     if (const int side = scissor_side(); side != 0) {
+       float x0, x1, y0, y1;
+@@ -1039,6 +1165,7 @@ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize,
+     }
+     note_kept(minX, maxX, minY, maxY);
+   }
++  note_kept_image(image);
+   return {1.f / k, 1.f / v};
+ }
+ 

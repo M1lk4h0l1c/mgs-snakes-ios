@@ -216,7 +216,17 @@ uint32_t RC_CCONV readMemory(uint32_t addr, uint8_t* buf, uint32_t n, rc_client_
     return n;
 }
 
-void RC_CCONV logMessage(const char* msg, const rc_client_t*) { logf("ra", "%s", msg); }
+// rcheevos' messages. The log is meant to be attached to bug reports as it is, so it names no
+// account: rc_client's "Attempting to log in <user> (with password|token)" loses the name.
+void RC_CCONV logMessage(const char* msg, const rc_client_t*) {
+    static const char kLogin[] = "Attempting to log in ";
+    if (!strncmp(msg, kLogin, sizeof kLogin - 1)) {
+        const char* with = strstr(msg, " (with ");
+        logf("ra", "Attempting to log in%s", with ? with : "");
+        return;
+    }
+    logf("ra", "%s", msg);
+}
 
 std::string badgeUrl(const rc_client_achievement_t* a) {
     if (a->badge_url) return a->badge_url;
@@ -302,6 +312,7 @@ void RC_CCONV onLogin(int result, const char* error, rc_client_t* client, void*)
     const rc_client_user_t* u = rc_client_get_user_info(client);
     if (result != RC_OK || !u) {
         s_message = std::string("Login failed: ") + (error ? error : "?");  // (rc_client logs it)
+        webLoginResult(false, s_message);
         if (result == RC_INVALID_CREDENTIALS || result == RC_EXPIRED_TOKEN) {
             settings::get().raToken.clear();  // a token that no longer works: log in again
             settings::save();
@@ -316,10 +327,12 @@ void RC_CCONV onLogin(int result, const char* error, rc_client_t* client, void*)
         settings::save();
     }
     s_message.clear();
-    logf("ra", "logged in as %s (%u softcore points)", u->display_name, u->score_softcore);
+    logf("ra", "logged in (%u softcore points)", u->score_softcore);  // (no account name in the log)
     char b[96];
     snprintf(b, sizeof b, "Logged in as %s (%u points).", u->display_name, u->score_softcore);
     popup("RETROACHIEVEMENTS", b);
+    webLoginResult(true, std::string("Signed in as ") + u->display_name +
+                             ". You can close this tab and go back to Twin Snakes Recomp.");
     startGame();
 }
 
@@ -414,6 +427,39 @@ void setDisc(const std::string& discPath) {
     if (settings::get().achievements) startHash();
 }
 
+// The set's rich presence (built from game memory, like its achievements) in the log when it
+// changes, at most once every 10 s: whether the memory the set reads holds what it expects (a
+// location that matches the game's) - when achievements do not unlock, the first thing to know.
+void logRichPresence() {
+    static u32 last = 0;
+    static std::string shown;
+    static int lines = 0;
+    const u32 now = viRetraceCount();
+    if (lines >= 300 || (last && now - last < 600)) return;
+    char buf[256];
+    if (rc_client_get_rich_presence_message(s_client, buf, sizeof buf) == 0 || shown == buf) return;
+    shown = buf;
+    last = now;
+    lines++;
+    logf("ra", "rich presence: %s", buf);
+}
+
+std::string richPresenceArea() {
+    if (!s_client || !rc_client_is_game_loaded(s_client)) return {};
+    char buf[256];
+    if (rc_client_get_rich_presence_message(s_client, buf, sizeof buf) == 0) return {};
+    // the text after the map (U+1F5FA, then maybe U+FE0F) up to the scales (U+2696) or the end
+    const std::string m = buf;
+    auto at = m.find("\xF0\x9F\x97\xBA");
+    if (at == std::string::npos) return {};
+    at += 4;
+    if (m.compare(at, 3, "\xEF\xB8\x8F") == 0) at += 3;
+    std::string area = m.substr(at, m.find("\xE2\x9A\x96", at) - at);
+    while (!area.empty() && (area.back() == ' ' || area.back() == '\t')) area.pop_back();
+    while (!area.empty() && area.front() == ' ') area.erase(0, 1);
+    return area;
+}
+
 void frame() {
     if (!s_client) return;
     std::vector<std::function<void()>> replies;
@@ -422,10 +468,15 @@ void frame() {
         replies.swap(s_replies);
     }
     for (auto& r : replies) r();
+    webLoginPoll();
     if (!settings::get().achievements) return;
     startGame();  // once both the login and the hash are there
-    if (rc_client_is_game_loaded(s_client)) rc_client_do_frame(s_client);
-    else rc_client_idle(s_client);
+    if (rc_client_is_game_loaded(s_client)) {
+        rc_client_do_frame(s_client);
+        logRichPresence();
+    } else {
+        rc_client_idle(s_client);
+    }
 }
 
 // The launcher (gfx/menu.cpp), before the game runs: the server's replies (a login from the
@@ -438,6 +489,7 @@ void idle() {
         replies.swap(s_replies);
     }
     for (auto& r : replies) r();
+    webLoginPoll();
     if (!settings::get().achievements) return;
     startGame();
     rc_client_idle(s_client);

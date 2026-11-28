@@ -9,16 +9,16 @@ namespace rt::settings {
 
 enum class Resolution : int { Window = 0, X1, X2, X3, X4K, Count };  // internal (EFB) resolution
 // settings.ini keeps the numbers of the old list: 0 4:3, 1 16:9, 2 16:10, 3 21:9, 4 (was 32:9:
-// now 21:9), 5 match the window
-enum class Aspect : int { R4_3 = 0, R16_9, R16_10, R21_9, Window, Count };
+// 32:9 again), 5 match the window
+enum class Aspect : int { R4_3 = 0, R16_9, R16_10, R21_9, R32_9, Window, Count };  // (stored as these numbers)
 // gyro aiming (gyro.cpp): when the controller's gyro steers. Held / Paused / Toggle use gyroButton.
 enum class GyroMode : int { Off = 0, Always, Held, Toggle, Paused, Count };
 
-// The widest aspect rendered (21:9); a wider window gets bars at the sides. Wider views make the
-// game's cameras cull for more of the world and it keeps more in its virtual memory, which ARAM
-// backs (1536 4 KiB slots): the Battle of Hoth intro at 32:9 needed 387+ slots more in its first
-// second and stopped with "FATAL VM ERROR: Out of ARAM memory"; at 21:9 its gameplay uses ~1014.
-inline constexpr float kMaxAspect = 64.f / 27.f;
+// The widest aspect the game is rendered at: 32:9 (5120x1440 / 7680x2160 panels). A wider window
+// gets a 32:9 frame with bars at the sides. (Red Two stopped at 21:9 because Rogue Leader's own
+// VM pager ran out of ARAM slots for the wider view; the SDK VM library here has a fixed backing
+// store for all of its virtual memory, so a wider view only swaps more.)
+inline constexpr float kMaxAspect = 32.f / 9.f;
 
 // The game's button prompts (gfx/button_icons.cpp): Auto shows PlayStation symbols while port 1's
 // controller is a PlayStation one and Xbox buttons otherwise; Xbox / PlayStation always those;
@@ -26,10 +26,10 @@ inline constexpr float kMaxAspect = 64.f / 27.f;
 // older xbox_buttons=1/0 reads as auto / gamecube).
 enum class ButtonPrompts : int { Auto = 0, Xbox, PlayStation, GameCube, Count };
 
-// How the craft's turn and pitch rate follow the control stick (input.cpp mainStickToGame):
-// Smooth grows with the deflection to the power 1.5, Linear in proportion, GameCube is the game's
-// own curve (half rate up to 80% of the stick, then three times as steep). settings.ini:
-// stick_curve=smooth|linear|gamecube
+// How the view's turn rate in first person follows the control stick (input.cpp mainStickToGame):
+// GameCube passes the stick to the game as it is (its own response: in proportion up to 80% of the
+// stick, then full speed), Linear spreads that over the whole stick, Smooth grows with the
+// deflection to the power 1.5. settings.ini: stick_curve=smooth|linear|gamecube
 enum class StickCurve : int { Smooth = 0, Linear, GameCube, Count };
 
 // Sound output (audio.cpp): Auto follows the default device's channels (the system's speaker
@@ -38,20 +38,41 @@ enum class StickCurve : int { Smooth = 0, Linear, GameCube, Count };
 // speakers=auto|stereo|5.1|7.1
 enum class Speakers : int { Auto = 0, Stereo, Surround51, Surround71, Count };
 
+// settings.ini's names for mantis_card (-1 first) and mantis_saves (-1 first)
+inline constexpr const char* kMantisCardNames[] = {"card", "melee", "sunshine", "windwaker", "eternaldarkness", "all", "none"};
+inline constexpr int kMantisCardCount = 7;
+inline constexpr const char* kMantisSavesNames[] = {"game", "few", "many"};
+
 struct Settings {
     // start: the launcher (the settings menu before the game boots, gfx/menu.cpp) or straight
     // into the game. On until the player turns it off; --launcher / R2_LAUNCHER=1 show it anyway.
     bool launcher = true;
     // At start, ask GitHub whether a newer release is out (update.cpp); the menu offers it.
     bool checkUpdates = true;
-    // The game disc image chosen in the launcher (its disc page): used at every start unless
-    // --disc gives another; empty or unusable: found next to the program, else asked for.
+    // Discord Rich Presence (discord.cpp): the player's Discord profile shows the area Snake is in
+    // and what he is doing, through the Discord app on this computer. Off: nothing goes to Discord.
+    bool discordPresence = true;
+    // Disc 1's image chosen in the launcher (its disc page): used at every start unless --disc
+    // gives another; empty or unusable: found next to the program, else asked for.
     std::string discPath;
+    // Disc 2's image chosen on the launcher's disc page (any folder). Empty or unusable: the one next
+    // to disc 1, else one in the usual folders (main.cpp discFindSecondFor).
+    std::string disc2Path;
     // display
     bool fullscreen = false;
     Resolution resolution = Resolution::Window;
     Aspect aspect = Aspect::R4_3;
     bool hudEdges = true;  // widescreen: the flight HUD at the screen edges
+    // A controller's buttons (input.cpp): 0 as in Metal Gear Solid 2 (Master Collection) - in play A
+    // crouches, X uses the weapon, Menu pauses, View opens the codec; menus A confirm, B cancel - read
+    // by position on any controller; 1 the GameCube buttons as bound (the Controls page's rows)
+    int buttonLayout = 0;
+    // The keyboard and mouse (input.cpp kbm): 0 Metal Gear Solid 2's Master Collection layout B (keyboard
+    // and mouse: the weapon on the left click, first person on the wheel click or C, the view with the
+    // mouse), 1 its layout A (keyboard; the mouse looks in first person), 2 the GameCube buttons as bound
+    // (the Controls page's keyboard rows). mouseSpeed: first-person mouse look, percent of the default.
+    int keyboardLayout = 0;
+    int mouseSpeed = 100;  // 25..400
     bool tileMenus = true;  // widescreen: menu backgrounds continue into the sides
     // The game's own dither: a screen-space texture blended over every frame, sized for 640x480;
     // above that it shows as a coarse grid (the Hoth sky). Off like Dolphin's "Disable Dithering" code.
@@ -80,18 +101,45 @@ struct Settings {
     bool backgroundAudio = true;  // keep playing while the window is in the background
     Speakers speakers = Speakers::Auto;
     // game
-    bool skipLogos = false;      // boot straight past the legal screen, intro and logos
-    bool skipCutscenes = false;  // B (or Start) skips the opening crawl and in-game cutscenes
+    bool noLetterbox = false;    // the black bars of cutscenes and event cameras left out (the whole 4:3 picture)
+    // The crawl view's dark ring (first person in a duct or a gap under a wall; hle_ShadeRingDraw):
+    // shown as the game draws it (a soft gradient toward the screen's edges), or left out
+    bool crawlShade = true;
+    bool skipLogos = false;      // boot straight to the title screen (past the logos and the intro)
+    // The GameCube port the player's controller (and keyboard) is plugged into, 1-4: Psycho Mantis
+    // reads the mind of a player on port 1 (the game's own hint: move it to port 2). Not saved: every
+    // start is on port 1.
+    int controllerPort = 1;
+    // The disc the game starts from (main.cpp): 1, or 2 when its image is found (else disc 1). Either
+    // way the game asks for the other disc when it needs it and the port puts it in by itself.
+    int startDisc = 1;
+    // What Psycho Mantis finds on the memory card (hle_MantisReadCard): -1 the card as it is, 0-3
+    // a save of Super Smash Bros. Melee / Super Mario Sunshine / The Wind Waker / Eternal Darkness,
+    // 4 all four, 5 no memory card at all
+    int mantisCard = -1;
+    // The saves he counts (the game's own count, the rank's): -1 as played, 0 few (8 or fewer), 1 many
+    int mantisSaves = -1;
     // Disc reads at 200 MB/s instead of the drive's 3 MB/s (Dolphin's "Speed up Disc Transfer
     // Rate"): the hangar + Battle of Hoth load read ~50 MiB, ~16 s of it waiting on the drive.
     // Automated runs default to the drive's speed (their input scripts are timed for it).
     bool fastDisc = true;
-    // cheats
-    bool invincible = false;
-    bool infiniteLives = false;
-    bool infiniteAmmo = false;  // secondary weapons: torpedoes, bombs, missiles
-    bool perfectStats = false;  // mission results: 0:01, every enemy, 100%, nothing lost (hle_game.cpp)
-    bool allCraft = false;      // every craft a mission allows in its hangar (passcodes and medals; hle_game.cpp)
+    // cheats (hle_game.cpp cheatsTick: applied every retrace while in play)
+    bool invincible = false;    // Snake's life kept full
+    bool passTorture = false;   // his life kept full in cutscene and event stages too (Ocelot's torture)
+    bool infiniteAmmo = false;  // every weapon Snake has kept at its most ammo
+    bool infiniteO2 = false;    // the O2 gauge kept full (underwater, gas)
+    bool infiniteGrip = false;  // hanging from a ledge: the grip time does not run down
+    bool noReload = false;      // the magazine in hand stays full
+    bool stealthSuit = false;   // the stealth suit given (the game's reward for finishing it)
+    bool bandana = false;       // the bandana given (likewise)
+    // Dolphin's codes for this game, built in (cheat_list.h): bit i = cheats::kItems[i] / kWeapons[i]
+    unsigned long long cheatItems = 0;  // items given and kept at their count
+    unsigned cheatWeapons = 0;          // weapons given, their ammo kept at the most
+    int palKey = -1;                    // the PAL key's form held: -1 the game's own, 0 none, 1 warm, 2 cold, 3 hot
+    bool maxGrip = false;               // the grip level at its most (the pull-ups' 300)
+    bool radarAlert = false;            // the radar kept as in an alert (Dolphin's "keep radar in alert mode")
+    // the end-of-game rank's figures: total time, saves, continues, kills, rations used
+    bool rankLowTime = false, rankNoSaves = false, rankNoContinues = false, rank999Kills = false, rankNoRations = false;
     // RetroAchievements (achievements.cpp): softcore only. The account's name and its login token
     // (from logging in with the password in the menu, or Dolphin's RetroAchievements.ini); the
     // password itself is never stored.
@@ -101,7 +149,7 @@ struct Settings {
     bool raEncore = false;        // achievements already unlocked can trigger (and pop up) again
     // mods
     bool customTextures = true;  // texture packs in the textures folder (Dolphin's format; mods.cpp)
-    bool prefetchTextures = true;  // the packs loaded into memory up front (Dolphin's prefetch)
+    bool prefetchTextures = false;  // the packs loaded into memory up front (Dolphin's prefetch; off by default, the port rules)
     // A folder anywhere (picked in the MODS page's folder browser) whose texture packs load too,
     // besides Twin Snakes Recomp's own textures folder: e.g. a pack unpacked in ~/Downloads. Empty: none.
     std::string texturesFolder;
@@ -113,16 +161,16 @@ struct Settings {
     int stickDeadzone = 15;      // 0..50 (the control stick; the C-stick has its own)
     int cStickDeadzone = 15;     // 0..50
     int cStickSensitivity = 100;  // 25..200
-    // The triggers' clicks (full boost / full brake) on LB / RB, the triggers analog only, Z from
-    // RB to the right stick click (input.cpp placeClicks: the controllers' bindings)
-    bool bumperClicks = false;
     int stickSensitivity = 100;  // 25..200
-    StickCurve stickCurve = StickCurve::Smooth;
+    StickCurve stickCurve = StickCurve::GameCube;  // the game's own response (the user's call, 2026-11-26)
+    // First-person view (Z / RB held): stick up looks down and down looks up (Red Two's Invert Y,
+    // its issue #59). Not in the crawl view, where up crawls ahead (input.cpp poll).
+    bool invertY = false;
     // Gyro aiming (gyro.cpp): turning and tilting the controller (the Steam Deck itself, a
-    // DualSense, a Switch Pro Controller) steers the craft in flight, on top of the stick. The
+    // DualSense, a Switch Pro Controller) turns the view in first person, on top of the stick. The
     // button is an SDL gamepad button name (misc3 is the Deck's left stick touch; "touch" a finger
     // on a touchpad); on a controller without it the gyro uses the first of misc3, touch and
-    // leftstick it has. Sensitivities are percent (100: the craft turns as far as the controller).
+    // leftstick it has. Sensitivities are percent (100: the view turns as far as the controller).
     GyroMode gyroMode = GyroMode::Off;
     std::string gyroButton = "misc3";
     int gyroSpeedX = 100, gyroSpeedY = 100;
@@ -149,6 +197,7 @@ std::string summary();  // every setting on one line (the session log)
 const char* resolutionName(Resolution r);
 const char* aspectName(Aspect a);
 const char* buttonPromptsName(ButtonPrompts p);  // as settings.ini writes it
+const char* keyboardLayoutName(int layout);    // as settings.ini writes it (mc_b, mc_a, gamecube)
 const char* gyroModeName(GyroMode m);
 const char* speakersName(Speakers s);  // as settings.ini writes it
 const char* stickCurveName(StickCurve c);  // as settings.ini writes it
@@ -156,5 +205,11 @@ inline constexpr int kGyroSpeedMin = 10, kGyroSpeedMax = 400;
 float resolutionScale(Resolution r);  // Aurora frame buffer scale; 0 = the window's own size
 float aspectValue(Aspect a);          // width / height (4:3 = the game's own); -1 = the window's
 inline constexpr int kFpsChoices[] = {60, 90, 120, 144};
+// The Twin Snakes advances its logic once per frame it draws, paced by the retrace: above 60 Hz
+// it ran too fast and uneven (the dock at a 120 setting: 94-99 frames a second, half of them
+// half drawn). Until a high frame rate mode is found for it (as Red Two's frame delta for
+// Rogue Leader), the retrace stays at 60 whatever the setting says (the setting is kept).
+inline constexpr bool kGameHighFps = false;
+inline int appliedFps(int fps) { return kGameHighFps ? fps : 60; }
 
 }  // namespace rt::settings

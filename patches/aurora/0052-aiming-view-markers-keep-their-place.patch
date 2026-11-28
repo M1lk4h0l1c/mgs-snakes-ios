@@ -1,0 +1,233 @@
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -267,6 +267,14 @@ void AuroraSetHudWindowSide(int side);
+  */
+ void AuroraSetHudWindowOpening(bool opening);
+ 
++/**
++ * The player aims in a first-person view (The Twin Snakes' Stinger): its sight's 2D pieces at the
++ * sides go to the screen's edges, but markers that follow a target (drawn where the game projects
++ * it with its widened view) keep their shape and go where the game put them. Told apart by their
++ * shape - slanted lines, tall line boxes, small squares - and by moving. Off while the game is paused.
++ */
++void AuroraSetHudAimView(bool aiming);
++
+ /**
+  * Letterbox bars left out: an orthographic draw of two full-width quads, one from the top edge and
+  * one from the bottom edge, over a picture drawn to the whole frame (a game's cinematic bars).
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -83,6 +83,11 @@ void AuroraSetHudWindowOpening(bool opening) {
+   g_gxState.hudWindowOpening = opening;
+ }
+ 
++void AuroraSetHudAimView(bool aiming) {
++  aurora::gx::fifo::drain();
++  g_gxState.hudAimView = aiming;
++}
++
+ void AuroraSetNoLetterbox(bool on) {
+   aurora::gx::fifo::drain();
+   g_gxState.noLetterbox = on;
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -21,6 +21,7 @@
+ #include <atomic>
+ #include <bit>
+ #include <chrono>
++#include <unordered_map>
+ #include <cstdlib>
+ #include <cmath>
+ #include <cstdint>
+@@ -647,6 +648,55 @@ struct AnchoredRect {
+ // [0] this frame, [1] the last, [2] the one before: a HUD window's panel missing from a frame while
+ // it changes (the weapon window's description panel as the row changes) still holds its EQUIP tab
+ std::array<std::vector<AnchoredRect>, 3> sAnchored;
++// Markers that follow a target in the aiming view (the Stinger's lock diamond, target boxes and their
++// corner squares): the game places them where it projects the Hind with its widened view, so their
++// place spans the wide frame while their shape is the 4:3 one. Each keeps its shape and its marker's
++// middle goes to where the game put it (screen-sprite style). A marker is several draws - the
++// diamond's four lines, a box and its corners - that must move as one: the marker pieces of the frame
++// before, joined where they touch, are the groups (they move a little from frame to frame), and a
++// piece in one moves by its group's middle. (Kept at their 4:3 place they sat between the middle and
++// the Hind, off by a third of its distance from the middle at 21:9 - the user's recording, 2026-11-28.)
++struct MarkerRect {
++  float minX, maxX, minY, maxY;
++};
++std::vector<MarkerRect> sMarkerPieces;  // this frame's
++std::vector<MarkerRect> sMarkerGroups;  // the frame before's, joined
++void group_markers() noexcept {
++  const size_t n = sMarkerPieces.size();
++  std::vector<size_t> parent(n);
++  for (size_t i = 0; i < n; ++i) {
++    parent[i] = i;
++  }
++  const auto find = [&parent](size_t i) {
++    while (parent[i] != i) {
++      i = parent[i] = parent[parent[i]];
++    }
++    return i;
++  };
++  constexpr float gap = 0.03f;
++  for (size_t i = 0; i < n; ++i) {
++    for (size_t j = i + 1; j < n; ++j) {
++      const auto& a = sMarkerPieces[i];
++      const auto& b = sMarkerPieces[j];
++      if (a.minX <= b.maxX + gap && b.minX <= a.maxX + gap && a.minY <= b.maxY + gap && b.minY <= a.maxY + gap) {
++        parent[find(i)] = find(j);
++      }
++    }
++  }
++  sMarkerGroups.clear();
++  std::vector<int> groupOf(n, -1);
++  for (size_t i = 0; i < n; ++i) {
++    const size_t r = find(i);
++    if (groupOf[r] < 0) {
++      groupOf[r] = static_cast<int>(sMarkerGroups.size());
++      sMarkerGroups.push_back(sMarkerPieces[i]);
++    }
++    auto& g = sMarkerGroups[static_cast<size_t>(groupOf[r])];
++    const auto& p = sMarkerPieces[i];
++    g = {std::min(g.minX, p.minX), std::max(g.maxX, p.maxX), std::min(g.minY, p.minY), std::max(g.maxY, p.maxY)};
++  }
++  sMarkerPieces.clear();
++}
+ u32 sAnchoredFrame = 0;
+ 
+ // A layout drawn as single line segments (The Twin Snakes' pause screen: its frame, the brackets
+@@ -669,12 +719,46 @@ constexpr float LineJoin = 0.03f; // NDC: ends this close meet (the game's lines
+ // limit, its right border at 0.78 - both went to the screen's edges while the panel stayed).
+ std::array<std::vector<AnchoredRect>, 2> sKept;
+ 
++// How long a 2D piece has held its horizontal place (its x extent, to 1/2048), in display copies; a
++// piece that held it for AimStableCopies once is known as a fixed part of the layout from then on.
++// The aiming view (AuroraSetHudAimView) never takes those for markers that follow a target (the
++// Stinger's seeker in the middle is slanted lines like the lock diamond, but holds still).
++constexpr u32 AimStableCopies = 45;
++struct XPlace {
++  u32 copy = 0;
++  u32 run = 0;
++  bool known = false;
++};
++std::unordered_map<u64, XPlace> sXPlaces;
++bool x_place_known(float minX, float maxX) noexcept {
++  const auto q = [](float v) { return static_cast<u64>(static_cast<uint32_t>(static_cast<int32_t>(std::lround(v * 2048.f)))); };
++  const u32 now = g_gxState.dispCopyCount;
++  // (snow and other particles are 2D pieces at new places every frame: places not held lately go,
++  // the known ones stay - emptying all of it made the Stinger's sight jump back to its 4:3 layout)
++  if (sXPlaces.size() > 4096) {
++    std::erase_if(sXPlaces, [now](const auto& e) { return !e.second.known && now - e.second.copy > 4; });
++    if (sXPlaces.size() > 6144) {
++      std::erase_if(sXPlaces, [](const auto& e) { return !e.second.known; });
++    }
++  }
++  XPlace& p = sXPlaces[q(minX) << 32 | q(maxX)];
++  if (p.run == 0 || now - p.copy > 3) {
++    p.run = 1;
++  } else if (now != p.copy) {
++    p.run++;
++  }
++  p.copy = now;
++  p.known = p.known || p.run >= AimStableCopies;
++  return p.known;
++}
++
+ void anchored_frame() noexcept {
+   if (sAnchoredFrame != g_gxState.dispCopyCount) {
+     sAnchoredFrame = g_gxState.dispCopyCount;
+     std::swap(sKept[0], sKept[1]);
+     sKept[0].clear();
+     std::swap(sAnchored[1], sAnchored[2]);
++    group_markers();
+     std::swap(sAnchored[0], sAnchored[1]);
+     sAnchored[0].clear();
+     std::swap(sAnchoredLines[0], sAnchoredLines[1]);
+@@ -686,7 +770,9 @@ void anchored_frame() noexcept {
+ 
+ // The side a line's end belongs to: out at a side itself, or meeting the end of a line that went
+ // to one (the map rails' straight parts sit just inside the middle, x -0.449, and join the angled
+-// parts that are out at the side).
++// parts that are out at the side). Only ends near a side join that way: the Stinger's sight joins
++// a line from its pitch scale to the middle, and through it the sight's center line and its
++// seeker went to the left edge (the user's recording, 2026-11-27).
+ int line_end_side(float x, float y) noexcept {
+   if (x > HudAnchorCenter) {
+     return 1;
+@@ -694,6 +780,9 @@ int line_end_side(float x, float y) noexcept {
+   if (x < -HudAnchorCenter) {
+     return -1;
+   }
++  if (std::abs(x) <= 0.4f) {
++    return 0;
++  }
+   for (const auto& list : sAnchoredLines) {
+     for (const auto& l : list) {
+       if ((std::abs(l.x0 - x) <= LineJoin && std::abs(l.y0 - y) <= LineJoin) ||
+@@ -1086,6 +1175,7 @@ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize,
+     anchored_frame();
+     const ProjScale toRight{1.f / k, 1.f / v, 1.f, 1.f - 1.f / k};
+     const ProjScale toLeft{1.f / k, 1.f / v, 1.f, 1.f / k - 1.f};
++    const bool placeKnown = x_place_known(minX, maxX);
+     // A bar reaching the 4:3 frame's edge on one side (half of a frame's top or bottom bar: The
+     // Twin Snakes' intro scanner): its outer end goes to the screen's edge, its inner end stays
+     // where the 4:3 layout puts it, so the bar joins what moved to the edge with what stayed in
+@@ -1139,6 +1229,48 @@ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize,
+       note_anchored(std::max(minX, x0), std::min(maxX, x1), std::max(minY, y0), std::min(maxY, y1), side > 0);
+       return side > 0 ? toRight : toLeft;
+     }
++    // The aiming view (AuroraSetHudAimView): a piece not known to hold its place follows a target.
++    // It keeps its place, unless it lies in a piece that went to an edge (a gauge's fill) or is a
++    // level line from a side to the middle (the Stinger's line from its scale to the target): that
++    // one's side end goes to the edge, its other end stays on the target.
++    // The aiming view (AuroraSetHudAimView): the markers that follow a target, by their shape - the
++    // lock diamond's slanted lines, the target boxes (tall line boxes) and their corner squares - when
++    // their place is not a fixed one (the sight's own lines are level or upright, its seeker holds
++    // still; they keep the rules below, also while the sight opens and its lines grow: held in place
++    // as markers, the opening drew at 4:3 and jumped to the edges - the user's recording, 2026-11-28).
++    // A marker keeps its shape and its group's middle goes to where the game put it (sMarkerGroups);
++    // the line from the scale to the target has its side end at the edge and its target end there.
++    if (g_gxState.hudAimView && !placeKnown) {
++      const bool line = prim == GX_LINES || prim == GX_LINESTRIP;
++      const float wide = sScenePersp.x;
++      if (line && vtxCount == 2 && maxY - minY < 0.005f) {
++        if (minX < -HudAnchorCenter && maxX > -HudAnchorCenter && maxX < HudAnchorCenter) {
++          const float t0 = minX / k + 1.f / k - 1.f, t1 = maxX * wide, s = (t1 - t0) / (maxX - minX);
++          return {s, 1.f / v, 1.f, t0 - s * minX};
++        }
++        if (maxX > HudAnchorCenter && minX < HudAnchorCenter && minX > -HudAnchorCenter) {
++          const float t0 = minX * wide, t1 = maxX / k + 1.f - 1.f / k, s = (t1 - t0) / (maxX - minX);
++          return {s, 1.f / v, 1.f, t0 - s * minX};
++        }
++      }
++      const bool slanted = line && vtxCount == 2 && maxX - minX > 0.01f && maxY - minY > 0.01f;
++      const bool box = line && vtxCount >= 8 && maxY - minY >= 0.15f;
++      const bool corner = prim == GX_QUADS && vtxCount == 4 && maxX - minX <= 0.03f && maxY - minY <= 0.04f;
++      if (slanted || box || corner) {
++        if (sMarkerPieces.size() < 256) {
++          sMarkerPieces.push_back({minX, maxX, minY, maxY});
++        }
++        const float cy = (minY + maxY) * 0.5f;
++        float mid = center;
++        for (const auto& g : sMarkerGroups) {
++          if (center >= g.minX - 0.02f && center <= g.maxX + 0.02f && cy >= g.minY - 0.02f && cy <= g.maxY + 0.02f) {
++            mid = (g.minX + g.maxX) * 0.5f;
++            break;
++          }
++        }
++        return {1.f / k, 1.f / v, 1.f, mid * (wide - 1.f / k)};
++      }
++    }
+     // A line segment goes with the side its ends belong to (line_end_side); one from one side to
+     // the other (a frame's top or bottom) stretches between them: x' = s x + t, [x0, x1] ->
+     // [x0 / k + add0, x1 / k + add1].
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -397,6 +397,8 @@ struct GXState {
+   int hudWindowSide = 0;
+   // That window still opening, drawn with the usual HUD (AuroraSetHudWindowOpening).
+   bool hudWindowOpening = false;
++  // A first-person aiming view (AuroraSetHudAimView): pieces that move keep their place.
++  bool hudAimView = false;
+   // Letterbox bars left out (AuroraSetNoLetterbox).
+   bool noLetterbox = false;
+   u32 dispCopyCount = 0;           // display copies so far: frame boundaries for the HUD's bookkeeping

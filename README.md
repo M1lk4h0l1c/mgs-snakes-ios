@@ -2,6 +2,9 @@
 
 [![release](https://img.shields.io/github/v/release/gminustwo/mgs-snakes?filter=v%2A&sort=semver&display_name=tag&label=release&color=orange)](https://github.com/gminustwo/mgs-snakes/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/gminustwo/mgs-snakes/total?label=downloads&color=brightgreen)](https://github.com/gminustwo/mgs-snakes/releases)
+[![Patreon](https://img.shields.io/badge/Patreon-support-F96854?logo=patreon&logoColor=white)](https://www.patreon.com/rengar1)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/rengar12707)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/rengar)
 
 A static recompilation of **Metal Gear Solid: The Twin Snakes** (GameCube) for PC.
 
@@ -10,8 +13,9 @@ translated to C++ ahead of time and runs on a native runtime that stands in for 
 hardware. **No game data is included**: you need your own disc images of the USA release
 (`GGSEA4`, revision 0, discs 1 and 2), for the downloads as for your own build.
 
-> Status: early work. The recompiler links the game module ahead of time; booting the game is
-> being worked on. There are no downloads yet.
+> Status: in development. The game boots and plays (disc 1 so far tested up to Ocelot's torture),
+> with sound, widescreen, the port's menu, Discord Rich Presence and RetroAchievements. There are
+> no downloads yet.
 
 ## Building (Windows)
 

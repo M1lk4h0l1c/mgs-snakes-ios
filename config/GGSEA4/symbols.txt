@@ -22,6 +22,7 @@
 8001E978 OSPanic                 # sigmatch exact
 8001CAD0 OSDefaultExceptionHandler  # sigmatch exact
 8002799C DVDReadAsyncPrio        # sigmatch exact
+80029AF0 DVDChangeDiskAsync      # (block r3, disc ID r4, callback r5): command 3 (called from the module at 7F2379B0); its assert "DVDChangeDiskAsync(): You can't specify NULL to company name"
 80021874 RealMode                # sigmatch exact (2003 SDK): rfi into the BAT setup with IR/DR off
 800217F4 Config24MB              # sigmatch exact (two candidates: 800217F4, 80021774)
 8002148C OSLink                  # called by the module loader 800066F8 with (module, bss)
@@ -53,3 +54,41 @@
 7F493638 StageSlotTable          # two pointers (module data, ADDR32 relocations): StageSlotA, StageSlotB
 805A18F8 StageSlotA              # a stage record: its area name at +0x30 ("area01a" at the dock)
 805A345C StageSlotB              # the other one (current / next not known yet)
+# The game's status record (the one StageSlotTable's first pointer names: the LIFE bar and O2 gauge
+# read it): life +0x11E, its most +0x120, O2 +0x122, its most +0x124; s16 arrays per weapon and item
+80556C90 WeaponAmmoPtr           # (bss) -> s16 per weapon: its ammo, -1 not had (the record + 0x2D4)
+80556C94 WeaponAmmoMaxPtr        # (bss) -> s16 per weapon: the most it can hold
+80556C98 ItemCountPtr            # (bss) -> s16 per item: how many (the item box's "%d/%d")
+80556C9C ItemCountMaxPtr         # (bss) -> s16 per item: the most
+8055780C SnakeActorPtr           # (bss) -> Snake's actor: life +0x5B2 (what damage takes), grip time +0x158
+80580936 MagazineSize            # (bss) s16: the rounds a magazine of the weapon in hand holds (15 with the SOCOM)
+8058093A MagazineRounds          # (bss) s16: the rounds left in it
+# Cameras (the module): every 3D view's projection comes from MakeProjection, at exactly 4:3
+7F3BF15C ViewSetup               # at stage load: the view objects' matrices (MakeProjection, 7F114E64, 7F1146A0)
+7F114BA0 MakeProjection          # (out r3, zoom f1, x scale f2, y scale f3, offsets f4 f5, depth f6 f7, f8 + stack): zoom x projection
+7F3AA360 RenderView              # (view object r3): its 4 matrices (+0x00 .. +0xC0 = projection) to the renderer 0x805ACC24 +0xB80.., GXSetProjection
+800468B8 GXSetProjection         # (mtx r3, type r4: 0 perspective, 1 orthographic): XF 0x1020-0x1026
+8004695C GXSetProjectionv        # the vector form: XF 0x1020-0x1026
+80046C74 GXSetViewport           # XF 0x101A-0x101F
+80025B84 MTX44Transpose          # (src r3, dst r4), paired singles
+
+# The frame snapshot (the codec's background: the scene as the call came in)
+8004CB44 XfbToTexture            # (xfb r3, texture r4): the XFB's YUYV to an RGB565 texture on the CPU (YUV->RGB 8004CA28)
+8020BD50 XfbRenderModePtr        # (data) the render mode it reads: fbWidth +4, efbHeight +6, xfbHeight +8
+8020E568 XfbToTextureBlack       # (data) nonzero: it fills the texture black instead
+# The game's 2D overlay pass: the radar's dark box, the first-person view's tint and head shadow,
+# and the crawl view's dark ring (first person in a duct or a gap under a wall). A draw callback
+# registered at boot (7F2E4628; its texture setup 7F2E46E8: a white 8x8 RGBA8 at 80581180, texture
+# object 80581140), called every frame.
+7F2E43A4 OverlayDraw             # the crawl ring: 2 x 32 black quads, alpha 160 inside, 255 outside, orthographic in GS units
+# First-person view (Z held, and the crawl view): found by memory diffs in the holding cells
+8055772C FirstPersonFlag         # (bss) u32: 1 in first-person view, 0 otherwise
+8055774C FirstPersonPitch        # (bss) s16, 4096 a turn: stick up makes it negative (looks up), stops near -600
+80556CB8 HudWindowFlags          # (bss) u32: 0x800 the usual HUD, 0x200 the item window open, 0x100 the weapon window (memory diffs, Tank Hangar)
+# Psycho Mantis reads the memory card (his actor, 0x710 bytes: the scan's results at +0x6F8 - [0] a
+# card, [1] this game's saves, [2] their files, [3..6] Melee / Sunshine / Wind Waker / Eternal Darkness
+# files; the scan 7F31C3B4 -> 7F31C158 probe + mount, 7F31C0A8 this game's files, 7F31BFB4 the four
+# games, codes at 7F489CF0)
+7F0A41E4 TortureUpdate           # (object r3, every frame of Ocelot's torture): its life +0x5F2 -> the record's +0x11E
+7F04E08C MantisReadCard          # (actor r3, r4 0 at the first call): his lines on the results, then saves (record +0x15E) > 8 or not
+8055774E FirstPersonYaw          # (bss) s16: stick right lowers it; at most ~38 a frame (200 deg/s), linear in the clamped stick to ~58 of 72

@@ -1,0 +1,15 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -512,6 +512,12 @@
+     return false;
+   }
+   const auto& s = g_gxState;
++  // An additive layer (a glow or caustics: The Twin Snakes' title lays a 512x512 one over its
++  // backdrop) is light over the frame, not a picture of it: it covers the widened target. Kept at
++  // 4:3, it boxed the title's backdrop into the middle of the screen.
++  if (s.blendMode == GX_BM_BLEND && s.blendFacDst == GX_BL_ONE) {
++    return false;
++  }
+   const auto& vp = s.logicalViewport;
+   bool picture = false;
+   for (u32 i = 0; i < s.numTevStages && i < s.tevStages.size(); ++i) {

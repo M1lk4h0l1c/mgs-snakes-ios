@@ -1,0 +1,84 @@
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -1032,6 +1032,14 @@
+       continue;
+     }
+     if constexpr (std::is_same_v<PipelineConfig, gx::PipelineConfig>) {
++      if (!gx::pipeline_config_valid(config)) {
++        static bool warned = false;
++        if (!warned) {
++          warned = true;
++          Log.warn("pipeline cache: skipping invalid GX pipeline rows");
++        }
++        continue;
++      }
+       // rows stored before normalization: the same shaders under the keys draws now use
+       gx::normalize_pipeline_config(config);
+       // ubershaders off (AuroraSetUberShaders(0) before initializing): the uber pipelines stored
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -418,6 +418,14 @@
+   }
+ }
+ 
++bool pipeline_config_valid(const PipelineConfig& config) noexcept {
++  const auto& sc = config.shaderConfig;
++  const auto& ac = sc.alphaCompare;
++  return static_cast<u32>(ac.comp0) <= GX_ALWAYS && static_cast<u32>(ac.comp1) <= GX_ALWAYS &&
++         static_cast<u32>(ac.op) <= GX_AOP_XNOR && sc.tevStageCount <= MaxTevStages &&
++         sc.numIndStages <= MaxIndStages;
++}
++
+ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
+   ZoneScoped;
+ 
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -617,6 +617,9 @@
+ // Clears state the shader does not read (konst selectors of stages without a KONST input), so
+ // equal shaders share one pipeline; also applied to configs loaded from the pipeline cache.
+ void normalize_pipeline_config(PipelineConfig& config) noexcept;
++// False for configs no draw can produce (rows a since-fixed bug stored in the pipeline cache:
++// e.g. a texgen count past 8 wrote texture sizes into alphaCompare, which aborts shader builds).
++bool pipeline_config_valid(const PipelineConfig& config) noexcept;
+ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, const gfx::RenderTargetLayout& layout,
+                                     const PipelineOptions& options, ArrayRef<wgpu::VertexBufferLayout> vtxBuffers,
+                                     wgpu::ShaderModule shader, const char* label) noexcept;
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -66,9 +66,25 @@
+   }
+ }
+ 
++// The texgen count indexes the texgen arrays (MaxTexCoord = 8), but its fields hold more: BP
++// genMode has 4 bits, XF 0x103F a whole word. A larger count made populate_pipeline_config copy
++// tcgs past the end of the shader config's array into its alphaCompare (from the texCoordScales
++// that follow tcgs in GXState) and abort in a pipeline worker. Clamped, as hardware has only 8.
++static u8 clamp_num_texgens(u32 count, const char* source) noexcept {
++  if (count > MaxTexCoord) {
++    static bool warned = false;
++    if (!warned) {
++      warned = true;
++      Log.warn("{}: {} texgens, clamped to {}", source, count, MaxTexCoord);
++    }
++    return MaxTexCoord;
++  }
++  return static_cast<u8>(count);
++}
++
+ // genMode (0x00)
+ void bp_gen_mode(u8, u32 value) noexcept {
+-  g_gxState.numTexGens = reg_get(value, 4, 0);
++  g_gxState.numTexGens = clamp_num_texgens(reg_get(value, 4, 0), "BP genMode");
+   g_gxState.numChans = reg_get(value, 3, 4);
+   g_gxState.numTevStages = reg_get(value, 4, 10) + 1;
+   u32 hwCull = reg_get(value, 2, 14);
+@@ -784,7 +800,7 @@
+ 
+ // numTexGens (0x3F)
+ void xf_num_texgens(u8, u32 value) noexcept {
+-  g_gxState.numTexGens = value;
++  g_gxState.numTexGens = clamp_num_texgens(value, "XF numTexGens");
+   g_gxState.bpRegValid.reset(0x00);
+ }
+ 

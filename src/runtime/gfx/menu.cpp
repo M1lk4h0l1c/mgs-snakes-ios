@@ -34,6 +34,8 @@
 #include <SDL3/SDL_filesystem.h>
 
 #include <algorithm>
+#include <iterator>
+#include <type_traits>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -50,10 +52,12 @@
 #include "../hw/musyx_dsp.h"
 #include "../mods.h"
 #include "../achievements.h"
+#include "../discord.h"
 #include "../update.h"
 #include "../gyro.h"
 #include "../runtime.h"
 #include "../savestate.h"
+#include "../cheat_list.h"
 #include "../settings.h"
 
 namespace rt::gfx {
@@ -228,8 +232,11 @@ bool padTest() {
     return on;
 }
 
-enum Section { Display, Gameplay, Audio, Controls, Cheats, Achievements, Mods, SectionCount };
-const char* const kSectionNames[SectionCount] = {"DISPLAY", "GAMEPLAY", "AUDIO", "CONTROLS", "CHEATS", "ACHIEVEMENTS", "MODS"};
+// GAME first (the user, 2026-11-26): start / reset, the discs, updates, quit - the top of DISPLAY
+// before - and the gameplay settings (the GAMEPLAY tab before). DISPLAY keeps the screen and
+// performance. R2_MENU_SECTION: GAME 0, DISPLAY 1, AUDIO 2, CONTROLS 3, CHEATS 4, ACHIEVEMENTS 5, MODS 6.
+enum Section { Game, Display, Audio, Controls, Cheats, Achievements, Mods, SectionCount };
+const char* const kSectionNames[SectionCount] = {"GAME", "DISPLAY", "AUDIO", "CONTROLS", "CHEATS", "ACHIEVEMENTS", "MODS"};
 int s_section = 0;
 int s_rowSel[SectionCount] = {};    // each page's selected row
 int s_rowCount[SectionCount] = {};  // the rows each page had when it was last drawn
@@ -578,6 +585,30 @@ const char* s_help = nullptr;  // the selected row's description
 
 void bodyFont(float px) { ImGui::SetWindowFontScale(px / kFontPx); }
 
+// The room a row's label has before the value column (rows draw their labels 20 px in).
+float labelRoom() { return s_valueX - (ImGui::GetCursorPosX() + 20.f * s_ui) - 14.f * s_ui; }
+bool labelTooLong(const char* text) {
+    const float room = labelRoom();
+    return room > 0.f && ImGui::CalcTextSize(text).x > room;
+}
+
+// A label too long for its column ends in "..." at the column's edge instead of running under the
+// value (RetroAchievements' long names: "We're on an Express Elevator to Hell, Going Down!"). Whole
+// UTF-8 characters are dropped.
+const char* fitLabel(const char* text, std::string& buf) {
+    const float room = labelRoom();
+    if (room <= 0.f || ImGui::CalcTextSize(text).x <= room) return text;
+    buf = text;
+    const float dots = ImGui::CalcTextSize("...").x;
+    while (!buf.empty() && ImGui::CalcTextSize(buf.c_str()).x + dots > room) {
+        while (!buf.empty() && (static_cast<unsigned char>(buf.back()) & 0xC0) == 0x80) buf.pop_back();
+        if (!buf.empty()) buf.pop_back();
+    }
+    while (!buf.empty() && (buf.back() == ' ' || buf.back() == ',')) buf.pop_back();
+    buf += "...";
+    return buf.c_str();
+}
+
 bool rowBegin(const char* text, const char* help) {
     const int idx = s_row++;
     int& selRow = s_rowSel[s_section];
@@ -602,10 +633,12 @@ bool rowBegin(const char* text, const char* help) {
             else ImGui::ScrollToRect(ImGui::GetCurrentWindow(), ImRect(a, b), ImGuiScrollFlags_KeepVisibleEdgeY);
         }
     }
+    static std::string fitted;
+    const char* label = fitLabel(text, fitted);  // (measured from the row's start, before the move in)
     ImGui::SetCursorScreenPos(ImVec2(p.x + 20.f * s_ui, p.y));
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, sel ? vec(kGold) : vec(kText));
-    ImGui::TextUnformatted(text);
+    ImGui::TextUnformatted(label);
     ImGui::PopStyleColor();
     ImGui::SameLine(s_valueX);
     return sel;
@@ -693,7 +726,16 @@ bool enumRow(const char* text, E& value, const char* (*name)(E), const char* hel
     return true;
 }
 
+void infoRow(const char* text, const std::string& value, const char* help, ImU32 col);  // (below)
+
 bool fpsRow(const char* text, int& fps, const char* help) {
+    if (!settings::kGameHighFps) {  // (60 only for now: see settings.h kGameHighFps)
+        infoRow(text, "60 FPS",
+                "The game's own 60 for now: above it the game ran too fast. Higher frame rates come with a "
+                "high frame rate mode for this game.",
+                kDim);
+        return false;
+    }
     const bool sel = rowBegin(text, help);
     constexpr int n = int(std::size(settings::kFpsChoices));
     int cur = 0;
@@ -791,7 +833,7 @@ void stickMeter(bool mainStick) {
 }
 
 // Port 1's triggers, like Dolphin's controller page: how far each is pulled, where it clicks (the
-// tick; none when the bumpers have the clicks), the click lighting up, and what the game gets
+// tick), the click lighting up, and what the game gets
 // (its PADClamp reads 30 and less as nothing and 170 as all: (v - 30) / 140).
 void triggerMeter() {
     static input::TriggerView v{};
@@ -811,7 +853,7 @@ void triggerMeter() {
             const float t[2] = {l, r};
             for (int i = 0; i < 2; i++) {
                 v.travel[i] = t[i];
-                v.clickAt[i] = settings::get().bumperClicks ? 0.f : 0.95f;
+                v.clickAt[i] = 0.95f;
                 v.click[i] = v.clickAt[i] > 0.f && t[i] >= v.clickAt[i];
                 const float full = v.clickAt[i] > 0.f ? v.clickAt[i] : 1.f;
                 v.analog[i] = v.click[i] ? 180 : t[i] <= 0.04f ? 0 : u8(std::lround(30.f + (t[i] - 0.04f) / (full - 0.04f) * 140.f));
@@ -826,7 +868,7 @@ void triggerMeter() {
         return;
     }
     const float h = ImGui::GetFrameHeight(), w = 300.f * s_ui, gap = 6.f * s_ui;
-    static const char* const kNames[2] = {"L trigger (brake)", "R trigger (throttle)"};
+    static const char* const kNames[2] = {"L trigger (items)", "R trigger (weapons)"};
     for (int i = 0; i < 2; i++) {
         const ImVec2 p(p0.x, p0.y + float(i) * (h + gap));
         const float cy = p.y + h * 0.5f;
@@ -849,8 +891,8 @@ void triggerMeter() {
         snprintf(buf, sizeof buf, "%3.0f%%   GAME %3.0f%%", t * 100.f, game * 100.f);
         const float tx = p.x + s_valueX + w + 10.f * s_ui;
         dl->AddText(ImVec2(tx, cy - ImGui::GetFontSize() * 0.5f), kDim, buf);
-        // the click: full brake / boost
-        const char* tag = i ? "BOOST" : "BRAKE";
+        // the click (from the trigger, or LB / RB with the option)
+        const char* tag = "CLICK";
         const ImVec2 ts = ImGui::CalcTextSize(tag);
         const float bx = tx + ImGui::CalcTextSize(buf).x + 14.f * s_ui, pad2 = 6.f * s_ui;
         const ImVec2 b0(bx, cy - ts.y * 0.5f - 2.f * s_ui), b1(bx + ts.x + 2.f * pad2, cy + ts.y * 0.5f + 2.f * s_ui);
@@ -968,6 +1010,7 @@ bool confirmRow(const char* text, const char* caption, const char* again, bool& 
 
 // (the game disc's page and the browser come further down)
 bool discReady();
+bool discSecondFound();
 void discPageOpen();
 void pageDisc();
 bool discPageShown();
@@ -1081,7 +1124,7 @@ void updatePoll() {
     }
 }
 
-void pageDisplay(settings::Settings& s) {
+void pageGame(settings::Settings& s) {
     if (discBrowserShown()) {
         pageBrowse(s);
         return;
@@ -1117,11 +1160,28 @@ void pageDisplay(settings::Settings& s) {
             resetGame(true);
         }
     }
-    if (buttonRow("Game disc", discRowText().c_str(),
-                  s_launcher ? "Your Twin Snakes disc image: where it is, or choose another."
-                             : "Your Twin Snakes disc image: where it is, or choose another (from the next start).",
-                  discReady() ? kText : kAmber))
+    if (buttonRow("Game discs", discRowText().c_str(),
+                  s_launcher ? "Your Twin Snakes disc images, disc 1 and disc 2: where they are, or choose others. They "
+                               "can be in different folders."
+                             : "Your Twin Snakes disc images, disc 1 and disc 2: where they are, or choose others (disc 1 "
+                               "from the next start, disc 2 at once).",
+                  discReady() && discSecondFound() ? kText : kAmber))
         discPageOpen();
+    {
+        const bool found = discSecondFound();
+        const bool sel = rowBegin("Disc at start",
+                                  found ? "The disc the game starts from, from the next start. A save made on the other "
+                                          "disc still loads: the game asks for that disc and it goes in by itself."
+                                        : "The disc the game starts from, from the next start. Disc 2 has not been found "
+                                          "(GAME > Game discs): until it is, the game starts from disc 1.");
+        const int cur = s.startDisc == 2 ? 1 : 0;
+        const char* text = cur == 0 ? "DISC 1" : found ? "DISC 2" : "DISC 2 (NOT FOUND)";
+        const int next = choiceStep(cur, 2, selector("startdisc", text, cur > 0, cur < 1, sel), sel);
+        if (next != cur) {
+            s.startDisc = next + 1;
+            s_changed = true;
+        }
+    }
     if (toggleRow("Show launcher at start", s.launcher,
                   s_launcher ? "Off: from the next start Twin Snakes Recomp goes straight into the game. The launcher comes back "
                                "with this switch in the in-game menu (F1 or the controller's Back)."
@@ -1136,12 +1196,91 @@ void pageDisplay(settings::Settings& s) {
             if (s.checkUpdates) update::check();
         }
     }
+#ifndef __ANDROID__
+    {
+        // Discord Rich Presence (discord.cpp): on and off at once
+        const std::string help = "Your Discord profile shows that you're playing Twin Snakes Recomp, the area Snake is in and "
+                                 "for how long. It needs the Discord app open on this PC; nothing else is sent anywhere. " +
+                                 discord::statusText();
+        if (toggleRow("Discord Rich Presence", s.discordPresence, help.c_str())) s_changed = true;
+    }
+#endif
     if (confirmRow("Quit to desktop", "QUIT", "PRESS AGAIN: QUIT", s_confirmQuit,
                    "Close Twin Snakes Recomp. What the game saved to its memory card and your save states are kept; progress since the "
                    "last save is not.")) {
         logf("menu", "quit to desktop");
         quitToDesktop();
     }
+    heading("GAMEPLAY");
+    if (toggleRow("Fast loading", s.fastDisc,
+                  "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner."))
+        s_changed = true;
+    if (toggleRow("Vent silhouette", s.crawlShade,
+                  "Crawling into a vent or under a wall, the game darkens the first-person view toward the edges of "
+                  "the screen with a soft dark ring. Off: the ring is removed and the view stays clear."))
+        s_changed = true;
+    // Psycho Mantis (hle_game.cpp hle_MantisReadCard; input.cpp: the port)
+    {
+        const bool sel = rowBegin("Controller port",
+                                  "The GameCube port your controller and keyboard are plugged into. The game is played "
+                                  "on port 1, but Psycho Mantis reads the mind of a player there: when the game hints "
+                                  "at it, move to port 2 (3 and 4 work too), and back to port 1 after the fight. "
+                                  "Every start is on port 1.");
+        static const char* const kNames[] = {"PORT 1", "PORT 2", "PORT 3", "PORT 4"};
+        const int cur = std::clamp(s.controllerPort, 1, 4) - 1;
+        const int next = choiceStep(cur, 4, selector("ctrlport", kNames[cur], cur > 0, cur < 3, sel), sel);
+        if (next != cur) {
+            s.controllerPort = next + 1;
+            s_changed = true;
+        }
+    }
+    {
+        const bool sel = rowBegin("Card Mantis reads",
+                                  "Psycho Mantis looks at your memory card and talks about the games he finds saves "
+                                  "of: Super Smash Bros. Melee, Super Mario Sunshine, The Wind Waker and Eternal "
+                                  "Darkness. Choose what he finds, or no memory card at all (he has a line for that "
+                                  "too). As on the card: what this port's memory card holds.");
+        static const char* const kNames[] = {"AS ON THE CARD", "SMASH BROS. MELEE", "MARIO SUNSHINE", "THE WIND WAKER",
+                                             "ETERNAL DARKNESS", "ALL FOUR", "NO MEMORY CARD"};
+        static_assert(std::size(kNames) == settings::kMantisCardCount);
+        const int n = settings::kMantisCardCount;
+        const int cur = std::clamp(s.mantisCard, -1, n - 2) + 1;
+        const int next = choiceStep(cur, n, selector("mantiscard", kNames[cur], cur > 0, cur < n - 1, sel), sel);
+        if (next != cur) {
+            s.mantisCard = next - 1;
+            s_changed = true;
+        }
+    }
+    {
+        const bool sel = rowBegin("Saves Mantis counts",
+                                  "Psycho Mantis also says how often you save: more than 8 saves is one thing, 8 or "
+                                  "fewer another. As played: the game's own count. The count the end-of-game rank "
+                                  "uses stays as it is.");
+        static const char* const kNames[] = {"AS PLAYED", "FEW (8 OR FEWER)", "MANY (MORE THAN 8)"};
+        const int cur = std::clamp(s.mantisSaves, -1, 1) + 1;
+        const int next = choiceStep(cur, 3, selector("mantissaves", kNames[cur], cur > 0, cur < 2, sel), sel);
+        if (next != cur) {
+            s.mantisSaves = next - 1;
+            s_changed = true;
+        }
+    }
+    infoRow("Meryl's frequency", "140.15",
+            "Meryl's codec frequency, printed on the back of the game's case: when the game asks you to contact "
+            "her, tune the codec to 140.15 and call.",
+            kText);
+    heading("CINEMATICS");
+    if (toggleRow("Skip intro logos", s.skipLogos,
+                  "The game starts on the title screen: the logos and the intro movie are skipped. The memory card "
+                  "check still asks if your card needs it. (Start skips cutscenes in the game itself.)"))
+        s_changed = true;
+    if (toggleRow("Remove letterbox", s.noLetterbox,
+                  "Cutscenes and the game's event cameras fill the screen: the black bars above and below are left "
+                  "out and the whole picture shows (the game draws it all behind them). Subtitles then sit over the "
+                  "picture."))
+        s_changed = true;
+}
+
+void pageDisplay(settings::Settings& s) {
     heading("SCREEN");
     if (toggleRow("Fullscreen", s.fullscreen, "Also F11 or Alt+Enter.")) s_changed = s_display = true;
     if (enumRow("Internal resolution", s.resolution, settings::resolutionName,
@@ -1176,10 +1315,10 @@ void pageDisplay(settings::Settings& s) {
         }
     }
     if (enumRow("Aspect ratio", s.aspect, settings::aspectName,
-                "Widescreen widens the 3D view and fills the screen in cutscenes. At most 21:9: a wider window "
+                "Widescreen widens the 3D view and fills the screen in cutscenes. At most 32:9: a wider window "
                 "gets bars at the sides."))
         s_changed = s_display = true;
-    if (toggleRow("HUD at screen edges", s.hudEdges, "Widescreen: the flight HUD sits at the edges of the screen."))
+    if (toggleRow("HUD at screen edges", s.hudEdges, "Widescreen: the radar and other HUD pieces sit at the edges of the screen."))
         s_changed = true;
     if (toggleRow("Fill menu backgrounds", s.tileMenus,
                   "Widescreen: the menus' panel backgrounds repeat into the sides of the screen."))
@@ -1203,18 +1342,6 @@ void pageDisplay(settings::Settings& s) {
                   "A shader seen for the first time is drawn with a generic one while it compiles: no pop-in, but more "
                   "GPU work."))
         s_changed = s_display = true;
-}
-
-void pageGameplay(settings::Settings& s) {
-    heading("LOADING");
-    if (toggleRow("Fast loading", s.fastDisc,
-                  "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner."))
-        s_changed = true;
-    heading("CINEMATICS");
-    if (toggleRow("Skip intro logos", s.skipLogos, "Reach the title screen in seconds.")) s_changed = true;
-    if (toggleRow("Skippable cutscenes", s.skipCutscenes,
-                  "Not wired up for this game yet."))
-        s_changed = true;
 }
 
 const char* speakersLabel(settings::Speakers sp) {
@@ -1249,14 +1376,175 @@ void pageAudio(settings::Settings& s) {
 
 void infoRow(const char* text, const std::string& value, const char* help, ImU32 col);  // (below)
 
+// The game's own life, O2 and ammo kept at their most while in play (hle_game.cpp cheatsTick).
 void pageCheats(settings::Settings& s) {
-    (void)s;
     heading("CHEATS");
-    // The game's health, ammo and items are not identified yet: the cheats come with them.
-    infoRow("Cheats", "NOT YET",
-            "Infinite health, infinite ammo and unlocked items come once the port knows where the game keeps them. "
-            "Cheat codes in Dolphin's format work now (MODS page).",
-            kDim);
+    if (toggleRow("Infinite health", s.invincible,
+                  "Snake's life is filled again right after every hit. A fall or a scripted death still ends the "
+                  "game."))
+        s_changed = true;
+    if (toggleRow("Pass the torture", s.passTorture,
+                  "Ocelot's torture: Snake's life stays full, so he holds out to the end of each round without a "
+                  "button pressed (do not submit). It keeps his life full in every scene and fight while on."))
+        s_changed = true;
+    if (toggleRow("Infinite ammo", s.infiniteAmmo,
+                  "Every weapon Snake has stays at the most ammo it can hold (reloading a magazine still takes "
+                  "its time)."))
+        s_changed = true;
+    if (toggleRow("Infinite O2", s.infiniteO2, "The O2 gauge stays full underwater and in gas."))
+        s_changed = true;
+    if (toggleRow("Infinite grip", s.infiniteGrip, "Hanging from a ledge or a railing, Snake's grip never runs out."))
+        s_changed = true;
+    if (toggleRow("No reload", s.noReload, "The magazine of the weapon in hand stays full."))
+        s_changed = true;
+    if (toggleRow("Max grip level", s.maxGrip,
+                  "Snake's grip is at its highest level (as after all the pull-ups): he hangs on the longest."))
+        s_changed = true;
+    if (toggleRow("Radar in alert mode", s.radarAlert,
+                  "As Dolphin's \"keep radar in alert mode\" code: the radar stays as it is during an alert."))
+        s_changed = true;
+    // Dolphin's codes for this game, built in (cheat_list.h; hle_game.cpp cheatsTick)
+    const auto bitRow = [](const char* label, auto& bits, size_t i, const char* help) {
+        using T = std::remove_reference_t<decltype(bits)>;
+        bool on = (bits >> i) & 1;
+        if (toggleRow(label, on, help)) {
+            bits = on ? T(bits | (T(1) << i)) : T(bits & ~(T(1) << i));
+            s_changed = true;
+        }
+    };
+    const auto allRow = [](const char* label, auto& bits, size_t n, const char* help) {
+        using T = std::remove_reference_t<decltype(bits)>;
+        const T all = n >= sizeof(T) * 8 ? T(~T(0)) : T((T(1) << n) - 1);
+        const bool full = (bits & all) == all;
+        if (buttonRow(label, full ? "ALL OFF" : "ALL ON", help)) {
+            bits = full ? T(0) : all;
+            s_changed = true;
+        }
+    };
+    char help[320];
+    heading("WEAPONS");
+    // A weapon the story gives later can start its fight early and leave the game stuck: the PSG1
+    // before Meryl is shot starts Sniper Wolf's fight at once, and the passage stays shut until she
+    // is beaten (the user's game, 2026-11-27). Turning on the PSG1, the PSG1-T or every weapon takes
+    // a second press, with the warning shown under the row meanwhile; moving off the row cancels.
+    {
+        static int s_softlockArmed = -1;  // the row waiting for its second press: a weapon's index, or -2 Every weapon
+        static const char* const kSoftlockWarning =
+            "THIS CAN LEAVE THE GAME STUCK. A weapon the story has not given Snake yet can start its fight early: "
+            "with the PSG1, Sniper Wolf's fight starts at once and the passage stays shut until she is beaten. "
+            "Press again to accept.";
+        const auto warnLine = [] {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.42f, 0.42f, 1.f));
+            ImGui::TextWrapped("%s", kSoftlockWarning);
+            ImGui::PopStyleColor();
+            // (the row at the list's bottom edge: the list scrolls so the whole warning shows)
+            if (ImGui::GetItemRectMax().y > ImGui::GetWindowPos().y + ImGui::GetWindowHeight()) ImGui::SetScrollHereY(1.f);
+        };
+        using T = decltype(s.cheatWeapons);
+        constexpr size_t n = std::size(cheats::kWeapons);
+        const T all = n >= sizeof(T) * 8 ? T(~T(0)) : T((T(1) << n) - 1);
+        T risky = 0;  // the PSG1 and the PSG1-T
+        for (size_t i = 0; i < n; i++)
+            if (!strcmp(cheats::kWeapons[i].key, "psg1") || !strcmp(cheats::kWeapons[i].key, "psg1t")) risky |= T(T(1) << i);
+        {
+            const bool full = (s.cheatWeapons & all) == all, armed = s_softlockArmed == -2;
+            const int row = s_row;
+            if (buttonRow("Every weapon", full ? "ALL OFF" : armed ? "PRESS AGAIN: OK" : "ALL ON",
+                          armed ? kSoftlockWarning
+                                : "Turns every weapon below on or off. A weapon the story has not given Snake yet can "
+                                  "start a fight early and leave the game stuck: with the PSG1, Sniper Wolf's fight "
+                                  "starts at once.",
+                          armed ? kAmber : kText)) {
+                if (full || armed || !(all & ~s.cheatWeapons & risky)) {
+                    if (!full && armed) logf("menu", "cheats: every weapon on (the softlock warning accepted)");
+                    s.cheatWeapons = full ? T(0) : all;
+                    s_changed = true;
+                    s_softlockArmed = -1;
+                } else {
+                    s_softlockArmed = -2;
+                }
+            }
+            if (s_softlockArmed == -2 && s_rowSel[s_section] != row) s_softlockArmed = -1;
+            if (s_softlockArmed == -2) warnLine();
+        }
+        for (size_t i = 0; i < n; i++) {
+            const auto& g = cheats::kWeapons[i];
+            snprintf(help, sizeof help,
+                     "Snake gets this weapon, its ammo kept at the most it holds (%d). Turning this off leaves it "
+                     "with him. Before the story gives it, it can start a fight early and leave the game stuck.",
+                     g.amount);
+            if (!(risky >> i & 1) || (s.cheatWeapons >> i & 1)) {
+                bitRow(g.label, s.cheatWeapons, i, help);
+                continue;
+            }
+            const int row = s_row;
+            const bool armed = s_softlockArmed == int(i);
+            bool on = false;
+            if (toggleRow(g.label, on, armed ? kSoftlockWarning : help)) {
+                if (armed) {
+                    s.cheatWeapons = T(s.cheatWeapons | (T(1) << i));
+                    s_changed = true;
+                    s_softlockArmed = -1;
+                    logf("menu", "cheats: %s on (the softlock warning accepted)", g.label);
+                } else {
+                    s_softlockArmed = int(i);
+                }
+            }
+            if (s_softlockArmed == int(i) && s_rowSel[s_section] != row) s_softlockArmed = -1;
+            if (s_softlockArmed == int(i)) warnLine();
+        }
+    }
+    heading("ITEMS");
+    if (toggleRow("Stealth suit", s.stealthSuit,
+                  "Snake gets the stealth suit, the game's reward for finishing it: guards cannot see him while it is "
+                  "equipped. Turning this off leaves it with him (and in a save made meanwhile)."))
+        s_changed = true;
+    if (toggleRow("Bandana", s.bandana,
+                  "Snake gets the bandana, the game's other reward for finishing it: infinite ammo while it is "
+                  "equipped. Turning this off leaves it with him (and in a save made meanwhile)."))
+        s_changed = true;
+    allRow("Every item", s.cheatItems, std::size(cheats::kItems), "Turns every item below on or off.");
+    for (size_t i = 0; i < std::size(cheats::kItems); i++) {
+        const auto& g = cheats::kItems[i];
+        if (g.amount > 1 && g.slot == 18)
+            snprintf(help, sizeof help, "Snake gets a level 99 keycard: every locked door opens.");
+        else if (g.amount > 1)
+            snprintf(help, sizeof help, "Snake gets %d of these and never runs out.", g.amount);
+        else
+            snprintf(help, sizeof help, "Snake gets this item. Turning this off leaves it with him.");
+        bitRow(g.label, s.cheatItems, i, help);
+    }
+    {
+        const bool sel = rowBegin("PAL key", "The card key that changes with the temperature: held in the form chosen "
+                                             "here (warm yellow, cold blue, hot red), or none. As the game has it: no "
+                                             "change.");
+        static const char* const kNames[] = {"AS THE GAME HAS IT", "NONE", "WARM (YELLOW)", "COLD (BLUE)", "HOT (RED)"};
+        const int cur = std::clamp(s.palKey, -1, 3) + 1;
+        const int next = choiceStep(cur, 5, selector("palkey", kNames[cur], cur > 0, cur < 4, sel), sel);
+        if (next != cur) {
+            s.palKey = next - 1;
+            s_changed = true;
+        }
+    }
+    heading("RANK");
+    if (toggleRow("Low total game time", s.rankLowTime,
+                  "The play time the game counts for its end-of-game rank (and shows on saves) stays at a few "
+                  "seconds."))
+        s_changed = true;
+    if (toggleRow("Saved 0 times", s.rankNoSaves, "The rank's count of saves stays at 0."))
+        s_changed = true;
+    if (toggleRow("Continued 0 times", s.rankNoContinues, "The rank's count of continues stays at 0."))
+        s_changed = true;
+    if (toggleRow("999 kills", s.rank999Kills, "The rank's count of enemies killed is 999."))
+        s_changed = true;
+    if (toggleRow("0 rations used", s.rankNoRations, "The rank's count of rations used stays at 0."))
+        s_changed = true;
+    ImGui::Dummy(ImVec2(0, 6.f * s_ui));
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(kDim));
+    ImGui::TextWrapped("These are the codes Dolphin lists for this game. Other Gecko and Action Replay codes work "
+                       "through the MODS page (import them from Dolphin), except ones that change the game's "
+                       "instructions.");
+    ImGui::PopStyleColor();
 }
 
 // --- achievements: RetroAchievements (achievements.cpp) ---------------------------------------
@@ -1347,6 +1635,34 @@ void pageAchievements(settings::Settings& s) {
             s_raUser = s.raUser;
             s_raUserInit = true;
         }
+#ifndef __ANDROID__
+        {
+            // ra_web_login.cpp (Red Two's): the same login on a page in the browser, where a password
+            // manager or the browser's own can fill it in (and offers it again: the page keeps its address)
+            const bool web = ra::webLoginRunning();
+            if (buttonRow("Log in in your browser", web ? "OPEN THE PAGE AGAIN" : "OPEN BROWSER",
+                          web ? "Waiting for you to sign in on the page Twin Snakes Recomp opened in your browser (it "
+                                "stays open for 10 minutes). This button opens it again."
+                              : "Opens a sign-in page in your web browser: your password manager or browser can fill in "
+                                "your retroachievements.org name and password there, and save them for next time. The "
+                                "page comes from Twin Snakes Recomp on this computer; it keeps only the login token. (On "
+                                "a Steam Deck in Game Mode, type them below instead.)",
+                          kAmber)) {
+                std::string url, err;
+                if (ra::webLoginStart(url, err)) {
+                    if (!s.achievements) {
+                        s.achievements = true;  // (signing in means using them)
+                        ra::setEnabled(true);
+                        s_changed = true;
+                    }
+                    openUrl(url);
+                    s_raNote = "Sign in on the page in your browser.";
+                } else {
+                    s_raNote = err;
+                }
+            }
+        }
+#endif
         textRow("Username", s_raUser, false, "Your retroachievements.org user name.");
         textRow("Password", s_raPassword, true,
                 "Only sent to log in: Twin Snakes Recomp keeps the login token the server answers with, never the password.");
@@ -1373,6 +1689,7 @@ void pageAchievements(settings::Settings& s) {
             s_changed = false;  // (saved by the import)
         }
     } else {
+        s_raNote.clear();  // (logged in: the Account row says it)
         char b[160];
         snprintf(b, sizeof b, "%s  (%u points)", st.user.c_str(), st.score);
         infoRow("Account", b, "The retroachievements.org account unlocks go to (softcore points).");
@@ -1401,9 +1718,22 @@ void pageAchievements(settings::Settings& s) {
     char sum[160];
     snprintf(sum, sizeof sum, "%u of %u unlocked, %u of %u points", st.unlocked, st.total, st.points, st.pointsTotal);
     infoRow("Progress", sum, st.game.c_str());
+    // The list's badge and points sit at the panel's right edge: the names (some long) get most of
+    // the width, and fitLabel cuts only what still does not fit.
+    const float savedValueX = s_valueX;
+    {
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        const float valueW = ImGui::GetFrameHeight() + ImGui::CalcTextSize("UNLOCKED  -  100 POINTS").x + 24.f * s_ui;
+        s_valueX = std::max(savedValueX, right - valueW);
+    }
+    struct Restore {
+        float v;
+        ~Restore() { s_valueX = v; }
+    } restore{savedValueX};
     for (const ra::Achievement& a : ra::achievements()) {
         static std::string help;
-        help = a.description;
+        // (a name cut short in the list is whole in the help line)
+        help = labelTooLong(a.title.c_str()) ? a.title + ": " + a.description : a.description;
         const bool sel = rowBegin(a.title.c_str(), help.c_str());
         const float h = ImGui::GetFrameHeight();
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1510,11 +1840,13 @@ struct BrowseEntry {
     bool pack = false;  // named GGSEA4 / GGS, or holding such a folder
     // the disc browser's image files: The Twin Snakes (USA) or not, and what it is / why not
     bool file = false, ok = false;
+    int disc = -1;  // (ok: 0 disc 1, 1 disc 2)
     std::string help;
 };
-// what the browser picks: a texture pack folder (MODS) or the game disc image (DISPLAY's disc page)
+// what the browser picks: a texture pack folder (MODS) or a game disc image (DISPLAY's disc page)
 enum class BrowseMode { Textures, Disc };
 BrowseMode s_browseMode = BrowseMode::Textures;
+int s_browseDisc = 0;  // the disc browser: opened from disc 1's rows (0) or disc 2's (1)
 int s_browseSection = 0;                 // the page it is shown on (Mods / Display)
 bool s_browsing = false;
 std::string s_browseDir;                 // the folder shown
@@ -1601,8 +1933,8 @@ void browseOpen(const std::string& dir) {
             BrowseEntry e{name, path};
             e.file = true;
             std::string what;
-            const std::string problem = discProblem(path, &what);
-            e.ok = problem.empty();
+            const std::string problem = discProblem(path, &what, &e.disc);
+            e.ok = e.disc >= 0;  // (either disc: each is taken as the disc it is)
             e.help = e.ok ? what : problem;
             s_browseList.push_back(std::move(e));
             continue;
@@ -1615,10 +1947,11 @@ void browseOpen(const std::string& dir) {
         s_browseList.push_back({name, path, kind == mods::FolderKind::Pack || kind == mods::FolderKind::HoldsPack});
     }
     if (ec) s_browseError = "Cannot read this folder: " + ec.message();
-    // (disc images first: Twin Snakes before the rest)
+    // (disc images first: Twin Snakes before the rest, the disc looked for first)
     std::sort(s_browseList.begin(), s_browseList.end(), [](const BrowseEntry& a, const BrowseEntry& b) {
         if (a.file != b.file) return a.file;
         if (a.ok != b.ok) return a.ok;
+        if (a.ok && a.disc != b.disc) return a.disc == s_browseDisc;
         return SDL_strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
     });
     s_rowSel[s_browseSection] = 0;
@@ -1692,89 +2025,169 @@ void browseChoose(settings::Settings& s) {
     logf("menu", "texture folder chosen: %s (%zu textures)", s.texturesFolder.c_str(), n);
 }
 
-// --- the game disc (DISPLAY: the launcher's first page) ------------------------------------
-// The disc image the game boots from: --disc, else the one chosen here before (setting
-// disc_path), else one found next to the program or in the user folder (main.cpp). With none (or
-// one that is not Twin Snakes, USA, revision 0) the launcher opens on the disc page and the game
-// cannot start until one is chosen: a path typed or pasted, the system's file dialog, or the
-// browser (folders and disc images; it works with a controller and in the Steam Deck's Game
-// Mode, where no system dialog shows). In game a new choice applies from the next start.
-std::string s_discPath;     // the disc in use (the launcher: the one the game will start with)
+// --- the game discs (DISPLAY: the launcher's first page) -----------------------------------
+// The game starts from disc 1 and asks for disc 2 near the middle of the story, and the port
+// changes to disc 2 by itself then (hw.cpp diWantDisc). Disc 1: --disc, else the one chosen here
+// before (setting disc_path), else one found next to the program or in the user folder (main.cpp).
+// Disc 2: the one chosen here (setting disc2_path), else the image next to disc 1, else one in
+// those folders (discFindSecondFor). The two can be in different folders.
+// Without a usable disc 1 the launcher opens on the disc page and the game cannot start until one
+// is chosen; without disc 2 it opens there too (Start game on top: one press still starts). Each
+// disc has its rows: a path typed or pasted, the system's file dialog, or the browser (folders and
+// disc images; it works with a controller and in the Steam Deck's Game Mode, where no system
+// dialog shows). Either disc is taken as the disc it is, whichever rows picked it. In game a new
+// disc 1 applies from the next start, a new disc 2 at once.
+std::string s_discPath;     // disc 1 (the launcher: the one the game will start with)
 std::string s_discWhat;     // what it is (discProblem)
 std::string s_discProblem;  // why s_discPath cannot be used ("" if it can)
 std::string s_discNote;     // why the launcher asks (main.cpp: a chosen disc that went away, ...)
 std::string s_discError;    // the last choice that was refused, and why
-std::string s_discEdit;     // the path row's text
+std::string s_discInfo;     // what the last choice did when it was not the obvious ("that image is disc 2 ...")
+std::string s_discEdit;     // disc 1's path row
+std::string s_disc2Edit;    // disc 2's path row
 bool s_discPage = false;    // the disc page instead of DISPLAY's rows
-bool s_discChanged = false; // chosen in game: for the next start
+bool s_discChanged = false; // disc 1 chosen in game: for the next start
 int s_discReturnRow = 0;
 
 bool discReady() { return !s_discPath.empty() && s_discProblem.empty(); }
 
+// disc 2 as it stands, looked for again when disc 1 or the choice changes
+struct DiscSecond {
+    std::string key, path, what, note;  // note: why the one chosen before is not used
+};
+DiscSecond s_disc2;
+const DiscSecond& discSecond() {
+    const std::string key = s_discPath + "|" + settings::get().disc2Path;
+    if (s_disc2.key != key) {
+        s_disc2 = {key};
+        s_disc2.path = discFindSecondFor(s_discPath, &s_disc2.note);
+        if (!s_disc2.path.empty()) discProblem(s_disc2.path, &s_disc2.what);
+        s_disc2Edit = s_disc2.path;
+    }
+    return s_disc2;
+}
+bool discSecondFound() { return !discSecond().path.empty(); }
+
+// the folder of a disc's image ("" if none): where its dialog and browser start
+std::string discFolder(int slot) {
+    const std::string& p = slot ? discSecond().path : s_discPath;
+    return p.empty() || p.rfind("fd:", 0) == 0 ? std::string() : u8str(u8path(p).parent_path());
+}
+
 void discPageOpen() {
     if (s_discPage) return;
-    s_discReturnRow = s_rowSel[Display];
+    s_discReturnRow = s_rowSel[Game];
     s_discPage = true;
     s_discError.clear();
+    s_discInfo.clear();
     s_discEdit = s_discPath;
-    s_rowSel[Display] = 0;
+    s_disc2Edit = discSecond().path;
+    s_rowSel[Game] = 0;
     s_scrollToSel = true;
-    s_section = Display;
+    s_section = Game;
 }
 
 void discPageClose() {
     s_discPage = false;
     s_browseLeft = true;  // (DISPLAY's own rows again next frame)
-    s_rowSel[Display] = s_discReturnRow;
+    s_rowSel[Game] = s_discReturnRow;
     s_scrollToSel = true;
 }
 
-// a path the player chose: kept when it is the disc (and remembered for the next starts)
-bool discChoose(const std::string& path) {
-    std::string what;
-    std::string p = path;
+std::string trimPath(std::string p) {
     while (!p.empty() && (p.back() == ' ' || p.back() == '"')) p.pop_back();  // (a pasted "quoted path")
     while (!p.empty() && (p.front() == ' ' || p.front() == '"')) p.erase(p.begin());
-    const std::string problem = discProblem(p, &what);
-    if (!problem.empty()) {
-        s_discError = p + ": " + problem;
-        logf("menu", "disc refused: %s", s_discError.c_str());
-        return false;
-    }
-    s_discError.clear();
+    return p;
+}
+
+// disc 1 taken (checked): remembered for the next starts
+void discTakeFirst(const std::string& p, const std::string& what) {
     const bool changed = p != s_discPath;
     s_discPath = p;
     s_discWhat = what;
     s_discProblem.clear();
     s_discNote.clear();
-    s_discEdit = p;
     settings::get().discPath = p;
     settings::save();
     if (changed && !s_launcher) s_discChanged = true;
-    logf("menu", "disc chosen: %s (%s)", p.c_str(), what.c_str());
-    if (s_launcher) s_rowSel[Display] = 0;  // (Start game, at the top of the disc page)
-    return true;
+    logf("menu", "disc 1 chosen: %s (%s)", p.c_str(), what.c_str());
 }
 
-// the system's file dialog (SDL_ShowOpenFileDialog: Windows' own, a desktop portal on Linux):
-// its answer comes on another thread
+// disc 2 taken (checked): remembered, and put in at once when the game is waiting for it
+void discTakeSecond(const std::string& p) {
+    settings::get().disc2Path = p;
+    settings::save();
+    logf("menu", "disc 2 chosen: %s", p.c_str());
+    if (!s_launcher && discSetSecond(p)) diDiscChosen();
+}
+
+// An image the player pointed to on disc `slot`'s rows (0 = disc 1). Either disc of the set is
+// taken as the disc it is; disc 2 with no disc 1 yet also takes disc 1 when it is next to it.
+bool discPick(const std::string& path, int slot) {
+    const std::string p = trimPath(path);
+    std::string what;
+    int number = -1;
+    const std::string problem = discProblem(p, &what, &number);
+    s_discInfo.clear();
+    if (number < 0) {
+        s_discError = p + ": " + problem;
+        logf("menu", "disc %d refused: %s", slot + 1, s_discError.c_str());
+        return false;
+    }
+    s_discError.clear();
+    if (number == 0) {
+        discTakeFirst(p, what);
+    } else {
+        discTakeSecond(p);
+        if (!discReady())
+            if (const std::string first = discFindPartner(p, 0); !first.empty()) {
+                std::string w;
+                if (discProblem(first, &w).empty()) {
+                    discTakeFirst(first, w);
+                    s_discInfo = "Disc 1 was found next to it.";
+                }
+            }
+    }
+    if (number != slot)
+        s_discInfo = "That image is disc " + std::to_string(number + 1) + ", so it was taken as disc " +
+                     std::to_string(number + 1) + "." + (s_discInfo.empty() ? "" : " " + s_discInfo);
+    s_discEdit = s_discPath;
+    s_disc2Edit = discSecond().path;
+    if (s_launcher && discReady()) s_rowSel[Game] = 0;  // (Start game, at the top of the disc page)
+    return true;
+}
+bool discChoose(const std::string& path) { return discPick(path, 0); }
+
+// the system's file dialog (Windows' own, a desktop portal on Linux): its answer comes on another
+// thread
 std::mutex s_dialogMutex;
 bool s_dialogOpen = false, s_dialogDone = false, s_dialogFailed = false;
+int s_dialogDisc = 0;  // the disc whose rows opened it
 std::string s_dialogFile, s_dialogErrorText;
 
-void discDialogOpen() {
+void discDialogOpen(int slot) {
     if (s_dialogOpen) return;
     static const SDL_DialogFileFilter filters[] = {{"GameCube disc images (.iso, .gcm, .rvz, .wia)", "iso;gcm;rvz;wia"},
                                                    {"All files", "*"}};
-    std::string start;
-    if (!s_discPath.empty()) start = u8str(u8path(s_discPath).parent_path());
+    // (in that disc's folder, else the other disc's, else Downloads)
+    std::string start = discFolder(slot);
+    if (start.empty()) start = discFolder(1 - slot);
     if (start.empty()) {
         const char* dl = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
         start = dl ? dl : "";
     }
     s_dialogOpen = true;
-    logf("menu", "disc: file dialog");
-    SDL_ShowOpenFileDialog(
+    s_dialogDisc = slot;
+    logf("menu", "disc %d: file dialog", slot + 1);
+    const std::string title = "Choose disc " + std::to_string(slot + 1) + " of Metal Gear Solid: The Twin Snakes";
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, const_cast<SDL_DialogFileFilter*>(filters));
+    SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 2);
+    SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, aurora_get_window());
+    if (!start.empty()) SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, start.c_str());
+    SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str());
+    SDL_ShowFileDialogWithProperties(
+        SDL_FILEDIALOG_OPENFILE,
         [](void*, const char* const* files, int) {
             std::lock_guard lk(s_dialogMutex);
             s_dialogDone = true;
@@ -1782,7 +2195,8 @@ void discDialogOpen() {
             if (!files) s_dialogErrorText = SDL_GetError();
             else s_dialogFile = files[0] ? files[0] : "";
         },
-        nullptr, aurora_get_window(), filters, 2, start.empty() ? nullptr : start.c_str(), false);
+        nullptr, props);
+    SDL_DestroyProperties(props);  // (read by the call: SDL_ShowOpenFileDialog does the same)
 }
 
 void discDialogPoll() {
@@ -1798,7 +2212,7 @@ void discDialogPoll() {
         }
         file = s_dialogFile;
     }
-    if (!file.empty()) discChoose(file);  // (empty: canceled)
+    if (!file.empty()) discPick(file, s_dialogDisc);  // (empty: canceled)
 }
 
 // a disc drawn next to the status: gold when ready
@@ -1813,76 +2227,107 @@ void drawDiscIcon(ImDrawList* dl, ImVec2 c, float r, bool ready) {
     dl->AddCircle(c, r * 0.3f, alpha(col, 160), 24, 1.5f * s_ui);
 }
 
+// one disc's status: a disc drawn, DISC N and its state, what it is (or what is wrong), where
+void discCard(int slot) {
+    const DiscSecond& second = discSecond();
+    const bool ready = slot ? !second.path.empty() : discReady();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x, h = 96.f * s_ui, r = 34.f * s_ui;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(8, 22, 14, 200), 6.f * s_ui);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), alpha(ready ? kGold : kAmber, ready ? 110 : 70), 6.f * s_ui, 0, 1.f);
+    drawDiscIcon(dl, ImVec2(p.x + 20.f * s_ui + r, p.y + h * 0.5f), r, ready);
+    const float tx = p.x + 40.f * s_ui + 2.f * r, tw = w - (tx - p.x) - 16.f * s_ui;
+    std::string title = slot ? "DISC 2   " : "DISC 1   ";
+    title += ready ? "READY" : slot ? "NOT FOUND YET" : s_discPath.empty() ? "NOT CHOSEN YET" : "NOT THIS DISC";
+    drawText(dl, s_fontBig ? s_fontBig : s_font, 26.f * s_ui, ImVec2(tx, p.y + 12.f * s_ui), ready ? kGold : kAmber,
+             title.c_str(), 3.f * s_ui);
+    std::string line1, line2;
+    if (slot == 0) {
+        line1 = ready ? s_discWhat : s_discPath.empty() ? std::string("The game starts from it: choose it below.") : s_discProblem;
+        line2 = s_discPath;
+    } else if (ready) {
+        line1 = second.what;
+        line2 = second.path;
+    } else {
+        line1 = "Needed near the middle of the story. It can be in another folder than disc 1.";
+        line2 = second.note;
+    }
+    const float px1 = ImGui::GetFontSize() * 0.8f, px2 = ImGui::GetFontSize() * 0.7f;
+    dl->AddText(ImGui::GetFont(), px1, ImVec2(tx, p.y + 46.f * s_ui), kText,
+                fitText(line1.c_str(), tw * ImGui::GetFontSize() / px1).c_str());
+    dl->AddText(ImGui::GetFont(), px2, ImVec2(tx, p.y + 70.f * s_ui), kDim,
+                fitText(line2.c_str(), tw * ImGui::GetFontSize() / px2).c_str());
+    ImGui::Dummy(ImVec2(w, h + 6.f * s_ui));
+}
+
 void pageDisc() {
     discDialogPoll();
     const bool ready = discReady();
-    heading("GAME DISC");
-    // the status: a disc, READY / what is wrong, what it is and where
-    {
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float w = ImGui::GetContentRegionAvail().x, h = 118.f * s_ui, r = 42.f * s_ui;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(8, 22, 14, 200), 6.f * s_ui);
-        dl->AddRect(p, ImVec2(p.x + w, p.y + h), alpha(ready ? kGold : kAmber, ready ? 110 : 70), 6.f * s_ui, 0, 1.f);
-        drawDiscIcon(dl, ImVec2(p.x + 20.f * s_ui + r, p.y + h * 0.5f), r, ready);
-        const float tx = p.x + 40.f * s_ui + 2.f * r, tw = w - (tx - p.x) - 16.f * s_ui;
-        const char* title = ready ? "READY" : s_discPath.empty() ? "NO DISC IMAGE YET" : "THIS IS NOT THE DISC";
-        drawText(dl, s_fontBig ? s_fontBig : s_font, 30.f * s_ui, ImVec2(tx, p.y + 14.f * s_ui), ready ? kGold : kAmber,
-                 title, 3.f * s_ui);
-        const std::string line1 = ready ? s_discWhat
-                                  : s_discPath.empty() ? std::string("Choose your Twin Snakes disc image below.")
-                                                       : s_discProblem;
-        const float px1 = ImGui::GetFontSize() * 0.8f, px2 = ImGui::GetFontSize() * 0.7f;
-        dl->AddText(ImGui::GetFont(), px1, ImVec2(tx, p.y + 56.f * s_ui), kText,
-                    fitText(line1.c_str(), tw * ImGui::GetFontSize() / px1).c_str());
-        dl->AddText(ImGui::GetFont(), px2, ImVec2(tx, p.y + 84.f * s_ui), kDim,
-                    fitText(s_discPath.c_str(), tw * ImGui::GetFontSize() / px2).c_str());
-        ImGui::Dummy(ImVec2(w, h + 6.f * s_ui));
-    }
+    heading("GAME DISCS");
+    discCard(0);
+    discCard(1);
     const std::string message = !s_discError.empty() ? s_discError
-                                : s_discChanged     ? std::string("Twin Snakes Recomp starts with this disc from the next start "
-                                                                  "(Back to launcher restarts now).")
-                                                    : s_discNote;
+                                : !s_discInfo.empty() ? s_discInfo
+                                : s_discChanged      ? std::string("Twin Snakes Recomp starts with this disc 1 from the next "
+                                                                   "start (Back to launcher restarts now).")
+                                                     : s_discNote;
     if (!message.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, vec(!s_discError.empty() ? kAmber : kHolo));
         ImGui::TextWrapped("%s", message.c_str());
         ImGui::PopStyleColor();
     }
     if (s_launcher && ready &&
-        buttonRow("Start game", "LAUNCH", "Start Twin Snakes with this disc. The controller's START button does this "
+        buttonRow("Start game", "LAUNCH", "Start Twin Snakes with these discs. The controller's START button does this "
                                           "from any page.", kAmber)) {
         logf("menu", "launcher: start (disc page)");
         s_launch = true;
     }
-    if (textRow("Path", s_discEdit, false,
-                "Type or paste the full path of your disc image (Ctrl+V), then Enter. Quotes around it are fine."))
-        discChoose(s_discEdit);
-    if (buttonRow("Choose the file", s_dialogOpen ? "OPEN..." : "BROWSE",
-                  "Pick the image in your system's file dialog. On a Steam Deck in Game Mode use Find it below."))
-        discDialogOpen();
-    if (buttonRow("Find it", "OPEN", "Look through your folders here, with the controller or the keyboard: Twin Snakes "
-                                     "images are marked."))
-        browseBegin(BrowseMode::Disc, Display, s_discPath.empty() ? std::string() : u8str(u8path(s_discPath).parent_path()));
+    // each disc's rows (the same names: their own ImGui IDs)
+    for (int slot = 0; slot < 2; slot++) {
+        const std::string n = std::to_string(slot + 1);
+        ImGui::PushID(slot);
+        heading(slot ? "DISC 2" : "DISC 1");
+        std::string& edit = slot ? s_disc2Edit : s_discEdit;
+        const std::string pathHelp = "Type or paste the full path of your disc " + n +
+                                     " image (Ctrl+V), then Enter. Quotes around it are fine." +
+                                     (slot ? " It can be in another folder than disc 1." : "");
+        if (textRow("Path", edit, false, pathHelp.c_str())) discPick(edit, slot);
+        const std::string dialogHelp = "Pick disc " + n + " in your system's file dialog. On a Steam Deck in Game Mode "
+                                       "use Find it below.";
+        if (buttonRow("Choose the file", s_dialogOpen && s_dialogDisc == slot ? "OPEN..." : "BROWSE", dialogHelp.c_str()))
+            discDialogOpen(slot);
+        const std::string findHelp = "Look through your folders here, with the controller or the keyboard: Twin Snakes "
+                                     "images are marked with their disc number.";
+        if (buttonRow("Find it", "OPEN", findHelp.c_str())) {
+            s_browseDisc = slot;
+            std::string start = discFolder(slot);
+            if (start.empty()) start = discFolder(1 - slot);
+            browseBegin(BrowseMode::Disc, Game, start);
+        }
+        ImGui::PopID();
+    }
     if ((!s_launcher || ready) &&
         buttonRow(s_launcher ? "Other settings" : "Back", "DONE", "Back to the rest of this page (B / Esc too)."))
         discPageClose();
     ImGui::Dummy(ImVec2(0, 8.f * s_ui));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kDim));
-    ImGui::TextWrapped("Twin Snakes Recomp plays from your own disc image of Metal Gear Solid: The Twin Snakes for the "
-                       "GameCube (USA, GGSEA4, revision 0): an .iso, .gcm, .rvz or .wia file, as Dolphin uses them. "
-                       "Choose it once; Twin Snakes Recomp remembers where it is.");
+    ImGui::TextWrapped("Twin Snakes Recomp plays from your own disc images of Metal Gear Solid: The Twin Snakes for the "
+                       "GameCube (USA, GGSEA4, revision 0): .iso, .gcm, .rvz or .wia files, as Dolphin uses them. The game "
+                       "starts from disc 1 and asks for disc 2 near the middle of the story; Twin Snakes Recomp changes to "
+                       "it by itself. The two can be in different folders. Choose them once; Twin Snakes Recomp remembers "
+                       "where they are.");
     ImGui::PopStyleColor();
 }
 
 bool discPageShown() { return s_discPage; }
 bool discBrowserShown() { return s_browsing && s_browseMode == BrowseMode::Disc; }
 
-// the GAME row's value: the image's file name (or what is wrong)
+// the Game discs row's value: which are ready (or what is wrong)
 std::string discRowText() {
     if (s_discPath.empty()) return "CHOOSE";
-    if (!s_discProblem.empty()) return "NOT USABLE: CHOOSE";
-    const std::string name = u8str(u8path(s_discPath).filename());
-    return fitText(name, 330.f * s_ui);
+    if (!s_discProblem.empty()) return "DISC 1 NOT USABLE: CHOOSE";
+    return discSecondFound() ? "DISC 1 AND 2 READY" : "DISC 2 NOT FOUND";
 }
 
 // main.cpp (through gx_bridge.cpp): the disc the game starts with, and why the launcher asks for one
@@ -1909,7 +2354,7 @@ bool menuStepBack() {
 
 void pageBrowse(settings::Settings& s) {
     const bool disc = s_browseMode == BrowseMode::Disc;
-    heading(disc ? "FIND YOUR DISC IMAGE" : "CHOOSE A TEXTURE PACK FOLDER");
+    heading(!disc ? "CHOOSE A TEXTURE PACK FOLDER" : s_browseDisc ? "FIND DISC 2" : "FIND DISC 1");
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kHolo));
     ImGui::TextWrapped("%s", s_browseDir.c_str());
     ImGui::PopStyleColor();
@@ -1934,10 +2379,11 @@ void pageBrowse(settings::Settings& s) {
         const BrowseEntry& e = s_browseList[i];
         if (!e.file) continue;
         ImGui::PushID(int(i));
-        const bool picked =
-            folderRow(e.name.c_str(), e.ok ? "TWIN SNAKES" : "NOT THIS ONE", e.help.c_str(), e.ok ? kAmber : kDim);
+        // (the disc looked for in amber, the other disc of the set in green: it is taken as itself)
+        const bool picked = folderRow(e.name.c_str(), !e.ok ? "NOT THIS ONE" : e.disc ? "DISC 2" : "DISC 1",
+                                      e.help.c_str(), !e.ok ? kDim : e.disc == s_browseDisc ? kAmber : kHolo);
         ImGui::PopID();
-        if (picked && discChoose(e.path)) {
+        if (picked && discPick(e.path, s_browseDisc)) {
             browseClose();
             return;
         }
@@ -2168,6 +2614,49 @@ void pageControls() {
     hotkeys::captureTick();
     if (s_hotkeyWasCapturing && !hotkeys::capturing()) s_navBackTb = tbNow() + kTbClock / 4;  // (its release is no menu press)
     s_hotkeyWasCapturing = hotkeys::capturing();
+    heading("BUTTON LAYOUT");
+    {
+        settings::Settings& st = settings::get();
+        const bool sel = rowBegin("Controller layout",
+                                  "MGS2: as in Metal Gear Solid 2 (Master Collection). In play A crouches and crawls, "
+                                  "B punches, X uses the weapon, Y is the action button, RB first person view, LT / RT "
+                                  "items / weapons, Menu pauses, a tap of View opens the codec (Back + Start opens this "
+                                  "menu), and Menu closes the pause screen and the codec; in menus A confirms and B "
+                                  "cancels. GameCube: the GameCube buttons as bound below.");
+        static const char* const kNames[] = {"MGS2", "GAMECUBE"};
+        const int cur = std::clamp(st.buttonLayout, 0, 1);
+        const int next = choiceStep(cur, 2, selector("layout", kNames[cur], cur > 0, cur < 1, sel), sel);
+        if (next != cur) {
+            st.buttonLayout = next;
+            s_changed = true;
+        }
+    }
+    {
+        settings::Settings& st = settings::get();
+        const bool sel = rowBegin("Keyboard layout",
+                                  "The keyboard and mouse as in Metal Gear Solid 2 (Master Collection). Layout B: Space "
+                                  "crawl, F punch, E action, left click weapon, wheel click or C first person view, Q / R "
+                                  "items / weapons (tap to switch, hold for the window), 2 pause, 1 or Tab codec. Layout A: "
+                                  "Space crawl, H punch, E action, U weapon, F first person view, 1 / 2 items / weapons, Tab "
+                                  "pause, Esc codec. Both: WASD move, Left Shift + WASD walk, I / J / K / L corner view, the "
+                                  "mouse looks around in first person; in menus H or Enter confirms, Space or Backspace "
+                                  "cancels. GameCube keys: the GameCube buttons as bound below. The game's prompts show "
+                                  "the keys while you play with the keyboard.");
+        static const char* const kNames[] = {"LAYOUT B (KEYS + MOUSE)", "LAYOUT A (KEYBOARD)", "GAMECUBE KEYS"};
+        const int cur = std::clamp(st.keyboardLayout, 0, 2);
+        const int next = choiceStep(cur, 3, selector("kblayout", kNames[cur], cur > 0, cur < 2, sel), sel);
+        if (next != cur) {
+            st.keyboardLayout = next;
+            s_changed = true;
+        }
+    }
+    if (settings::get().keyboardLayout != 2 &&
+        percentRow("Mouse look speed", settings::get().mouseSpeed,
+                   "How far the view turns for a move of the mouse in first-person view (up to the game's own most, "
+                   "about 200 degrees a second; a faster move catches up over the next frames). Invert Y axis below "
+                   "flips the mouse's up and down too.",
+                   25, 400, 5))
+        s_changed = true;
     heading("CONTROL STICK");
     {
         settings::Settings& st = settings::get();
@@ -2178,14 +2667,19 @@ void pageControls() {
                        25, 200, 5))
             s_changed = true;
         if (enumRow("Response", st.stickCurve, stickCurveLabel,
-                    "How fast Snake turns and moves for how far the stick goes. Smooth: gentle near the center, building "
-                    "up evenly to full speed. Linear: in proportion to the stick. GameCube: the game's own curve, "
-                    "half speed up to 80% of the stick, then a jump to full."))
+                    "How fast the view turns for how far the stick goes when you aim in first person. GameCube "
+                    "(default): the stick as the game reads it - in proportion up to 80% of the stick, then full "
+                    "speed. Linear: in proportion over the whole stick. Smooth: gentle near the center, building up "
+                    "to full speed. A full push is full in all three."))
             s_changed = true;
         if (percentRow("Deadzone", st.stickDeadzone,
                        "How far the control stick moves before anything happens (round, and the output grows from "
                        "zero at its edge). Raise it if Snake drifts with the stick let go.",
                        0, 50, 1))
+            s_changed = true;
+        if (toggleRow("Invert Y axis", st.invertY,
+                      "First-person view (RB held, or the GameCube Z button): stick up looks down and down looks up. "
+                      "Walking, crawling and menus keep up = up. (Gyro aiming has its own Invert setting.)"))
             s_changed = true;
         stickMeter(true);
     }
@@ -2204,18 +2698,14 @@ void pageControls() {
             s_changed = true;
         stickMeter(false);
     }
-    heading("TRIGGERS");
-    if (toggleRow("Trigger clicks on LB / RB", settings::get().bumperClicks,
-                  "A GameCube trigger clicks at the end of its pull: full boost (wings closed, no firing) or full brake. "
-                  "On: the triggers only throttle and brake, LB / RB click (as players set up in Dolphin), and Z moves "
-                  "from RB to the right stick click. Changes the controller's bindings below."))
-        s_changed = true;
+    heading("TRIGGERS");  // (LT items, RT weapons: the pull and the click; never the bumpers)
     triggerMeter();
     heading("ON-SCREEN BUTTONS");
     {
         settings::Settings& st = settings::get();
         const bool sel = rowBegin("Button prompts", "The buttons the game shows in its prompts (the button each GameCube "
-                                                    "button is bound to): Automatic shows PlayStation symbols with a "
+                                                    "button is bound to; with the MGS2 layout an incoming call shows "
+                                                    "View or Create): Automatic shows PlayStation symbols with a "
                                                     "PlayStation controller and Xbox buttons otherwise; or the original GameCube ones.");
         static const char* const kNames[] = {"AUTOMATIC", "XBOX", "PLAYSTATION", "GAMECUBE"};
         constexpr int n = int(settings::ButtonPrompts::Count);
@@ -2232,8 +2722,8 @@ void pageControls() {
     {
         settings::Settings& st = settings::get();
         const std::string pad = gyro::controllerName();
-        std::string help = "Turn and tilt the controller to aim, on top of the stick (menus, the pause "
-                           "screen and cutscenes are left alone). ";
+        std::string help = "Turn and tilt the controller to look around and aim in first-person view (RB held, or the "
+                           "GameCube Z button), on top of the stick. Walking, crawling, menus and cutscenes are left alone. ";
         help += pad.empty() ? "No controller with a gyro found (a Steam Deck, DualSense, DualShock 4 or Switch Pro "
                               "Controller has one; Xbox controllers do not). Steam Input hides it: turn Steam Input off "
                               "for Twin Snakes Recomp (Properties > Controller)."
@@ -2244,7 +2734,7 @@ void pageControls() {
         settings::Settings& st = settings::get();
         const bool sel = rowBegin("Gyro button", "The button for While held, Button toggles and Off while held, from those "
                                                  "the gyro's controller has. Touches keep the gyro on while a finger rests: "
-                                                 "the Steam Deck's left stick touch (the stick you fly with), a DualSense's "
+                                                 "the Steam Deck's left stick touch (the stick you look around with), a DualSense's "
                                                  "or DualShock 4's touchpad.");
         // the buttons the controller has (all of them while none is found), in kButtons' order
         const u32 avail = gyro::availableButtons();
@@ -2264,14 +2754,14 @@ void pageControls() {
         }
     }
     if (gyroSpeedRow("Gyro turning", settings::get().gyroSpeedX,
-                     "How far the aim turns left / right for a turn of the controller: 100% as far as the controller "
-                     "(up to the game's own limit)."))
+                     "How far the view turns left / right for a turn of the controller: 100% as far as the controller "
+                     "(up to the game's own limit, about 200 degrees a second)."))
         s_changed = true;
     if (gyroSpeedRow("Gyro pitch", settings::get().gyroSpeedY,
-                     "How far the nose goes up / down for a tilt of the controller: 100% as far as the controller."))
+                     "How far the view goes up / down for a tilt of the controller: 100% as far as the controller."))
         s_changed = true;
     if (toggleRow("Invert gyro pitch", settings::get().gyroInvertY,
-                  "Off: tilting the top of the controller toward you raises the nose. On: it lowers it."))
+                  "Off: tilting the top of the controller toward you looks up. On: it looks down."))
         s_changed = true;
     heading("SAVE STATES");
     {
@@ -2348,6 +2838,30 @@ void pageControls() {
         if (pressed && idle) s_pendingHotkey = a;  // listens once the click / A / Enter is released
         if (idle && (ImGui::IsItemClicked(ImGuiMouseButton_Right) || (sel && s_in.clear))) hotkeys::clear(a, s_padDevice);
         ImGui::PopID();
+    }
+    if (!s_padDevice && settings::get().keyboardLayout != 2) {
+        // the Master Collection layouts are fixed (Konami's); GameCube keys can be bound below
+        const bool a = settings::get().keyboardLayout == 1;
+        heading(a ? "KEYBOARD: LAYOUT A" : "KEYBOARD AND MOUSE: LAYOUT B");
+        const char* const help = "Metal Gear Solid 2's Master Collection layout (Keyboard layout above). Choose GameCube "
+                                 "keys there to bind keys yourself.";
+        const std::pair<const char*, const char*> keys[] = {
+            {"Move / walk", "W A S D / LEFT SHIFT + W A S D"},
+            {"Crawl (a roll while running)", "SPACE"},
+            {"Punch", a ? "H" : "F"},
+            {"Action", "E"},
+            {"Weapon (hold to aim, let go to fire)", a ? "U" : "LEFT CLICK"},
+            {"First person view (hold)", a ? "F" : "WHEEL CLICK / C"},
+            {"Look around in first person", "MOUSE"},
+            {"Items: switch / window (hold)", a ? "1 / 9" : "Q"},
+            {"Weapons: switch / window (hold)", a ? "2 / 0" : "R"},
+            {"Corner view", "I J K L"},
+            {"Pause", a ? "TAB" : "2"},
+            {"Codec", a ? "ESC" : "1 / TAB"},
+            {"Menus: confirm / cancel", "H, ENTER / SPACE, BACKSPACE"},
+        };
+        for (const auto& [what, key] : keys) infoRow(what, key, help, kText);
+        return;
     }
     heading("GAMECUBE CONTROLLER");
     for (int i = 0; i < int(rows.size()); i++) {
@@ -2560,8 +3074,8 @@ bool drawMenu(settings::Settings& s, float t) {
         s_changed = s_display = false;
         s_row = 0;
         switch (s_section) {
+        case Game: pageGame(s); break;
         case Display: pageDisplay(s); break;
-        case Gameplay: pageGameplay(s); break;
         case Audio: pageAudio(s); break;
         case Controls: pageControls(); break;
         case Cheats: pageCheats(s); break;
@@ -2652,8 +3166,33 @@ void textSelfTest() {
     }
 }
 
+// R2_MENU_CHEAT_TEST=1 (with R2_MENU=1 R2_MENU_SECTION=4 R2_MENU_ROW=11, the PSG1, and R2_INPUT set):
+// the softlock warning's second press - Enter once (warned, not given), again (given), again (off);
+// then Every weapon: Enter (warned), down and back up (canceled), Enter (warned), Enter (all given)
+void cheatSelfTest() {
+    static const bool on = envFlag("R2_MENU_CHEAT_TEST") && getenv("R2_INPUT");
+    if (!on) return;
+    static int k = 0;
+    const unsigned w = settings::get().cheatWeapons;
+    switch (++k) {
+    case 30: pushKey(SDL_SCANCODE_RETURN); break;
+    case 60: logf("menu", "cheat test: PSG1 pressed once: weapons %X", w); break;
+    case 120: pushKey(SDL_SCANCODE_RETURN); break;
+    case 150: logf("menu", "cheat test: PSG1 pressed again: weapons %X", w); pushKey(SDL_SCANCODE_RETURN); break;
+    case 180: logf("menu", "cheat test: PSG1 pressed a third time: weapons %X", w); break;
+    case 200: case 205: case 210: pushKey(SDL_SCANCODE_UP); break;
+    case 240: logf("menu", "cheat test: on row %d", s_rowSel[s_section]); pushKey(SDL_SCANCODE_RETURN); break;
+    case 270: logf("menu", "cheat test: Every weapon pressed once: weapons %X", w); pushKey(SDL_SCANCODE_DOWN); break;
+    case 290: pushKey(SDL_SCANCODE_UP); break;
+    case 310: pushKey(SDL_SCANCODE_RETURN); break;
+    case 340: logf("menu", "cheat test: after moving off and back, pressed once: weapons %X", w); pushKey(SDL_SCANCODE_RETURN); break;
+    case 370: logf("menu", "cheat test: pressed again: weapons %X", w); break;
+    }
+}
+
 void bindSelfTest() {
     textSelfTest();
+    cheatSelfTest();
     static const bool on = envFlag("R2_MENU_BIND_TEST") && getenv("R2_INPUT");
     if (!on) return;
     static int k = 0;
@@ -2712,9 +3251,9 @@ void padSelfTest() {
         if (k == at + 4) SDL_SetJoystickVirtualAxis(joy, a, 0);
     };
     k++;
-    press(40, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);   // Display -> Gameplay
+    press(40, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);   // Game -> Display
     press(60, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);   // -> Audio
-    press(80, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);    // -> Gameplay
+    press(80, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);    // -> Display
     press(100, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);  // -> Audio
     stick(120, SDL_GAMEPAD_AXIS_LEFTY, 32767);      // stick down: row 1
     press(140, SDL_GAMEPAD_BUTTON_DPAD_UP);         // row 0, master volume
@@ -2774,12 +3313,12 @@ bool launcherShowing() { return s_launcher; }
 void launcherOpen() {
     s_launcher = true;
     s_launch = false;
-    s_section = Display;
-    s_rowSel[Display] = 0;  // Start game: Enter / A right away
+    s_section = Game;
+    s_rowSel[Game] = 0;  // Start game: Enter / A right away
     s_usingPad = SDL_HasGamepad();  // (button hints; the first input decides after that)
     s_padDevice = s_usingPad && aurora::pad::port_controller(0) != 0;  // (the Controls page's device)
     setOpen(true);
-    if (!discReady()) discPageOpen();  // (no disc yet: that first)
+    if (!discReady() || !discSecondFound()) discPageOpen();  // (a disc missing: that first; Start game on top)
 }
 
 void launcherSetDisc(const std::string& path, const std::string& note) { discSet(path, note); }
@@ -2798,20 +3337,31 @@ bool launcherFrame() {
     // R2_LAUNCHER_AUTO=<seconds> (tests): start the game that long after the launcher opened
     static const char* autoEnv = getenv("R2_LAUNCHER_AUTO");
     static const u64 openedTb = tbNow();
-    // R2_LAUNCHER_DISC=<path> (tests): that path entered on the disc page 1 s after it opened
-    static const char* discEnv = getenv("R2_LAUNCHER_DISC");
-    static bool discDone = false;
-    if (discEnv && !discDone && double(tbNow() - openedTb) / double(kTbClock) >= 1.0) {
-        discDone = true;
-        logf("menu", "launcher: R2_LAUNCHER_DISC %s: %s", discEnv, discChoose(discEnv) ? "taken" : "refused");
-    }
+    // R2_LAUNCHER_DISC=<path>[|<path>] (tests): those paths entered on disc 1's path row 1 s after
+    // the launcher opened (R2_LAUNCHER_DISC2: on disc 2's, those first), each a second after the last
+    static const char* discEnv[2] = {getenv("R2_LAUNCHER_DISC"), getenv("R2_LAUNCHER_DISC2")};
+    static size_t discAt[2] = {0, 0};
+    static int discNext = 1;
+    if (double(tbNow() - openedTb) / double(kTbClock) >= double(discNext))
+        for (int slot = 1; slot >= 0; slot--) {
+            const std::string list = discEnv[slot] ? discEnv[slot] : "";
+            if (discAt[slot] >= list.size()) continue;
+            const size_t end = std::min(list.find('|', discAt[slot]), list.size());
+            const std::string one = list.substr(discAt[slot], end - discAt[slot]);
+            discAt[slot] = end + 1;
+            discNext++;
+            if (!discPageShown()) discPageOpen();
+            logf("menu", "launcher: R2_LAUNCHER_DISC%s %s: %s", slot ? "2" : "", one.c_str(),
+                 discPick(one, slot) ? "taken" : "refused");
+            break;
+        }
     // R2_LAUNCHER_BROWSE=<folder> (screenshots): the disc browser on that folder
     static const char* browseEnv = getenv("R2_LAUNCHER_BROWSE");
     static bool browseDone = false;
     if (browseEnv && !browseDone) {
         browseDone = true;
         discPageOpen();
-        browseBegin(BrowseMode::Disc, Display, browseEnv);
+        browseBegin(BrowseMode::Disc, Game, browseEnv);
     }
     if (autoEnv && double(tbNow() - openedTb) / double(kTbClock) >= atof(autoEnv)) {
         logf("menu", "launcher: R2_LAUNCHER_AUTO start");
@@ -2827,9 +3377,38 @@ bool launcherFrame() {
     return true;
 }
 
-void setHudAnchoring(bool on) {
+// HUD anchoring: wanted by the game's state (hle_game.cpp: in play, the setting on), and applied
+// while the frames shown draw the 3D scene (hudFrameEnd, from the bridge's end of frame). The
+// codec opens in play but is all 2D: its portraits sit at the sides of the 4:3 frame and moved to
+// the screen edges while the lines joining them to the frequency panel stayed - it keeps its 4:3
+// layout. (The frame after the codec opens or closes follows one frame late.)
+static bool s_hudWanted = false, s_frameWorld = false;
+void setHudAnchoring(bool on) { s_hudWanted = on; }
+bool frameHadWorld() { return s_frameWorld; }
+void hudFrameEnd(bool world) {
+    s_frameWorld = world;
     static bool last = false;
+    const bool on = s_hudWanted && world;
     if (on != last) AuroraSetHudAnchoring(last = on);
+    // The item window and the weapon window in play (the game's flags): laid out in the 4:3 frame
+    // from its left / right edge - the list there, the description panel, LIFE and EQUIP next to
+    // it - so in widescreen the whole window goes to that edge (Aurora's HUD window side), not just
+    // the list.
+    static int lastSide = 0;
+    static bool lastOpening = false;
+    bool opening = false;
+    const int side = on ? hudWindowSide(&opening) : 0;
+    if (side != lastSide) AuroraSetHudWindowSide(lastSide = side);
+    if (opening != lastOpening) AuroraSetHudWindowOpening(lastOpening = opening);
+    // Aiming in first person (the Stinger's sight): markers that follow a target go where the game
+    // put them; not behind the pause screen (its map's rails are slanted lines too)
+    static bool lastAim = false;
+    const bool aim = on && firstPersonAim() && !gamePaused();
+    if (aim != lastAim) AuroraSetHudAimView(lastAim = aim);
+    // Remove letterbox (the setting): the bars of cutscenes and event cameras left out
+    static int lastBars = -1;
+    const int bars = settings::get().noLetterbox ? 1 : 0;
+    if (bars != lastBars) AuroraSetNoLetterbox((lastBars = bars) != 0);
 }
 
 // Perspective aspects the game's cameras were widened to (hle_CameraSetup): Aurora shows those
@@ -2911,6 +3490,13 @@ void menuEvent(const void* p) {
             s_backChord = false;
         } else if (s_backDown) {
             s_backChord = true;
+            // Back + Start: this menu (in the MGS2 button layout a tap of Back is the codec)
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_START && (!automatedRun() || getenv("R2_HOTKEY_TEST"))) {
+                logf("menu", "controller Back + Start: %s", s_open ? "close" : "open");
+                s_usingPad = true;
+                if (!s_open) s_padDevice = aurora::pad::port_controller(0) != 0;
+                setOpen(!s_open);
+            }
         }
     } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && s_backDown && e.gaxis.value > 16000 &&
                (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
@@ -2918,7 +3504,11 @@ void menuEvent(const void* p) {
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) {
         const bool toggle = s_backDown && !s_backChord && (!automatedRun() || getenv("R2_HOTKEY_TEST"));
         s_backDown = false;
-        if (toggle) {
+        // the MGS2 button layout in play: View is the codec, as in Metal Gear Solid 2 (input.cpp)
+        if (toggle && !s_open && !s_launcher && settings::get().buttonLayout == 0 && gameInPlay()) {
+            logf("menu", "controller Back: the codec");
+            input::codecPress();
+        } else if (toggle) {
             logf("menu", "controller Back: %s", s_open ? "close" : "open");
             s_usingPad = true;
             if (!s_open) s_padDevice = aurora::pad::port_controller(0) != 0;  // Controls shows the controller's
@@ -2933,7 +3523,7 @@ void toast(const std::string& text) {
 }
 
 // The aspect Aurora renders at: the setting's, or the window's (-1) up to settings::kMaxAspect -
-// a wider window gets a fixed 21:9 frame with bars at the sides.
+// a wider window gets a fixed 32:9 frame with bars at the sides.
 static float s_appliedAspect = 0.f;
 
 static float displayAspect() {
@@ -2957,19 +3547,33 @@ int uberShaderMode() {
     return uberEnv ? atoi(uberEnv) : settings::get().ubershaders ? 1 : 0;
 }
 
+// Aurora's letterbox fill: an XFB shorter than the frame is shown at the frame's full height.
+// Widescreen: always (letterboxed cinematics fill the screen). 4:3: only slightly short ones.
+// The Twin Snakes shows 448 of 480 lines, drawn with a 4:3 projection (on a TV they filled the
+// visible height); with bars above and below its 4:3 picture was squashed by 448/480 (the dock's
+// CALL box 39 px tall in 4:3, 41 in widescreen; the Konami logo 145 against 154). Clearly
+// letterboxed frames keep their bars at 4:3.
+void applyLetterboxFill() {
+    const u32 lines = xfbLines();
+    const bool fill = settings::get().aspect != settings::Aspect::R4_3 || (lines != 0 && lines * 100 >= 480 * 85);
+    static int last = -1;
+    if (int(fill) == last) return;
+    last = fill;
+    AuroraSetLetterboxFill(fill);
+}
+
 void applyDisplaySettings() {
     const settings::Settings& s = settings::get();
     VISetFrameBufferScale(settings::resolutionScale(s.resolution));
     applyDisplayAspect();
     AuroraSetUberShaders(uberShaderMode());
     AuroraSetForcedAnisotropy(u16(s.anisotropy));  // (Aurora patch 0030)
-    // widescreen: letterboxed cinematics fill the screen (4:3 keeps the original bars)
-    AuroraSetLetterboxFill(s.aspect != settings::Aspect::R4_3);
+    applyLetterboxFill();
     if (SDL_Window* w = aurora_get_window()) {
         const bool full = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;
         if (full != s.fullscreen) SDL_SetWindowFullscreen(w, s.fullscreen);
     }
-    viSetRate(s.fps);
+    if (!cinematicSkip()) viSetRate(settings::appliedFps(s.fps));  // (a skip sets it back when it ends)
 }
 
 // Before the game starts, every pipeline in the cache is built (gx_bridge.cpp precompileShaders);
@@ -3017,7 +3621,7 @@ void drawShaderProgress(u32 done, u32 total, u64 texDone, u64 texTotal, u64 texB
 void menuDraw() {
     // widescreen: the game's cameras take the aspect the frame is rendered at (so they also cull
     // for it); 4:3 restores the original
-    applyDisplayAspect();  // match window: a resize may cross the 21:9 limit
+    applyDisplayAspect();  // match window: a resize may cross the 32:9 limit
     {
         u32 w = 0, h = 0;
         AuroraGetRenderSize(&w, &h);
@@ -3036,6 +3640,7 @@ void menuDraw() {
             if (input::JoystickAccess joy; joy) {
                 lastIconsTb = now;
                 buttonIconsUpdate();
+                promptTextUpdate();  // (the MGS2 layout's "PRESS START BUTTON TO EXIT")
             }
         }
     }
@@ -3151,19 +3756,6 @@ void menuDraw() {
             y = pb.y + 10.f * ui;
             ++it;
         }
-    }
-    if (cinematicSkip()) {
-        const char* text = "SKIPPING";
-        const float px = 34.f * ui;
-        const float tw = textWidth(s_font, px, text, 8.f * ui);
-        const ImVec2 c(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
-        const float pulse = 0.6f + 0.4f * std::sin(t * 6.f);
-        drawText(fg, s_font, px, ImVec2(c.x - tw * 0.5f, c.y - px * 0.5f), alpha(kGold, int(255 * pulse)), text, 8.f * ui,
-                 alpha(kAmber, 40));
-        const float bw = tw * 1.2f, y = c.y + px * 0.9f;
-        fg->AddRectFilled(ImVec2(c.x - bw * 0.5f, y), ImVec2(c.x + bw * 0.5f, y + 2.f * ui), alpha(kGold, 60));
-        const float x = c.x - bw * 0.5f + std::fmod(t * 0.8f, 1.f) * bw * 0.8f;
-        fg->AddRectFilled(ImVec2(x, y), ImVec2(x + bw * 0.2f, y + 2.f * ui), kAmber);
     }
     if (s_open && !drawMenu(s, t)) {
         logf("menu", "controller B: close");

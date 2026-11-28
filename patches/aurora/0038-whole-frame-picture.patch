@@ -1,0 +1,54 @@
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -502,6 +502,41 @@
+ // viewport width (backgrounds, fades, letterbox bars, render-to-texture passes), which stretches.
+ // A screen-position sprite keeps its 4:3 shape around its own center, and its center goes where
+ // the scene's projection was moved: x' = x / k + cx (sx - 1 / k), likewise y with v.
++// A whole-frame picture: a full-screen 2D draw textured with an image about as large as the
++// picture (not a texture copy). A logo or still screen made for 4:3 (The Twin Snakes' Konami
++// logo: one 512x448 image on one quad) keeps its 4:3 shape, centered, like other 2D; the sides
++// show the clear color. Full-screen draws with small textures (filters, noise) or with copies
++// of the frame (blur, glow, distortion) still cover the widened target.
++bool whole_frame_picture(float minY, float maxY) noexcept {
++  if (minY > -0.95f || maxY < 0.95f) {
++    return false;
++  }
++  const auto& s = g_gxState;
++  const auto& vp = s.logicalViewport;
++  bool picture = false;
++  for (u32 i = 0; i < s.numTevStages && i < s.tevStages.size(); ++i) {
++    const auto map = static_cast<u32>(s.tevStages[i].texMapId);
++    if (map >= GX_MAX_TEXMAP) {
++      continue;
++    }
++    const auto& obj = s.loadedTextures[map];
++    if (obj.data == nullptr || s.copyTextures.contains(obj.data)) {
++      return false;
++    }
++    if (static_cast<float>(obj.width()) >= vp.width * 0.75f && static_cast<float>(obj.height()) >= vp.height * 0.75f) {
++      picture = true;
++    }
++  }
++  if (picture) { // logged once
++    static bool logged = false;
++    if (!logged) {
++      logged = true;
++      Log.info("whole-frame picture (a full-screen image): kept at its 4:3 shape");
++    }
++  }
++  return picture;
++}
++
+ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim, float k,
+                       float v) noexcept {
+   if (g_gxState.screenSpace2D) {
+@@ -526,6 +561,9 @@
+     maxY = std::max(maxY, ndcY);
+   }
+   if (minX <= -0.95f && maxX >= 0.95f) {
++    if (whole_frame_picture(minY, maxY)) {
++      return {1.f / k, 1.f / v};
++    }
+     return {};
+   }
+   if (v > 1.f && g_gxState.pixelFmt == GX_PF_RGB565_Z16) {

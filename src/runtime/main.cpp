@@ -51,6 +51,7 @@
 #include "hw/gx_fifo.h"
 #include "mods.h"
 #include "achievements.h"
+#include "discord.h"
 #include "runtime.h"
 #include "update.h"
 #include "settings.h"
@@ -427,21 +428,142 @@ std::string describeAddr(u32 addr) {
 
 // The disc: an ISO/GCM or RVZ/WIA image (src/common/disc_image.cpp).
 static std::unique_ptr<disc::Image> s_image;
+static std::mutex s_imageMutex;  // (the drive reads on the game thread; a swap may come from the menu's)
+
+// The two discs: the game starts from disc 1 and asks for disc 2 near the middle of the story
+// (and for disc 1 again when a disc-1 save is loaded from disc 2). Both images are found without
+// the player: disc 2 is the image next to disc 1 named like it with 2 for 1, else any Twin Snakes
+// disc 2 image in that folder; the setting disc2_path wins when it names one.
+static std::string s_discPaths[2];  // "" until known
+static int s_discNow = 0;           // the disc in the drive (0 = disc 1)
 
 bool discOpen(const std::string& path) {
     std::string err;
-    s_image = disc::open(path, err);
-    if (!s_image) {
+    auto img = disc::open(path, err);
+    if (!img) {
         logf("disc", "%s", err.c_str());
         return false;
     }
-    logf("disc", "%s image %s (%llu MiB)", s_image->kind(), path.c_str(), (unsigned long long)(s_image->size() >> 20));
-    return s_image->size() > 0x440;
+    logf("disc", "%s image %s (%llu MiB)", img->kind(), path.c_str(), (unsigned long long)(img->size() >> 20));
+    const bool ok = img->size() > 0x440;
+    std::lock_guard lk(s_imageMutex);
+    s_image = std::move(img);
+    return ok;
 }
 
-bool discRead(u64 off, void* dst, u32 len) { return s_image && s_image->read(off, dst, len); }
+bool discRead(u64 off, void* dst, u32 len) {
+    std::lock_guard lk(s_imageMutex);
+    return s_image && s_image->read(off, dst, len);
+}
 
-std::string discProblem(const std::string& path, std::string* what) {
+// The disc number (0 = disc 1) of a Twin Snakes image (USA, revision 0), or -1 for anything else.
+static int imageDiscNumber(const std::string& path) {
+    std::string err;
+    const auto img = disc::open(path, err);
+    u8 hdr[8] = {};
+    if (!img || !img->read(0, hdr, sizeof hdr) || memcmp(hdr, "GGSEA4", 6) != 0 || hdr[7] != 0 || hdr[6] > 1) return -1;
+    return hdr[6];
+}
+
+// The other disc of the set: the same name with the disc's digit changed ("(Disc 1)" -> "(Disc 2)",
+// "disc1" -> "disc2", ...), else any image in the same folder that is that disc.
+std::string discFindPartner(const std::string& path, int want) {
+    namespace fs = std::filesystem;
+    if (path.empty() || path.rfind("fd:", 0) == 0) return {};  // (Android: a picked document, no folder)
+    const fs::path p = fs::path(std::u8string(path.begin(), path.end()));
+    const std::u8string u8name = p.filename().u8string();
+    const std::string name(u8name.begin(), u8name.end());
+    std::string lower = name;
+    for (char& c : lower) c = char(tolower(static_cast<unsigned char>(c)));
+    const auto tryPath = [&](const fs::path& cand) -> std::string {
+        std::error_code ec;
+        if (!fs::is_regular_file(cand, ec)) return {};
+        const std::u8string u = cand.u8string();
+        const std::string s(u.begin(), u.end());
+        return imageDiscNumber(s) == want ? s : std::string();
+    };
+    for (size_t at = lower.find("disc"); at != std::string::npos; at = lower.find("disc", at + 4)) {
+        size_t d = at + 4;
+        while (d < name.size() && (name[d] == ' ' || name[d] == '_' || name[d] == '-' || name[d] == '.')) d++;
+        if (d >= name.size() || !isdigit(static_cast<unsigned char>(name[d]))) continue;
+        std::string other = name;
+        other[d] = char('1' + want);
+        if (other == name) continue;
+        if (std::string s = tryPath(p.parent_path() / fs::path(std::u8string(other.begin(), other.end()))); !s.empty()) return s;
+    }
+    std::error_code ec;
+    for (fs::directory_iterator it(p.parent_path(), fs::directory_options::skip_permission_denied, ec), end; it != end;
+         it.increment(ec)) {
+        if (ec) break;
+        std::string ext = it->path().extension().string();
+        for (auto& c : ext) c = char(tolower(static_cast<unsigned char>(c)));
+        if (ext != ".iso" && ext != ".gcm" && ext != ".rvz" && ext != ".wia") continue;
+        if (std::string s = tryPath(it->path()); !s.empty()) return s;
+    }
+    return {};
+}
+
+int discNumber() { return s_discNow; }
+std::string discPath(int number) { return number == 0 || number == 1 ? s_discPaths[number] : std::string(); }
+
+// Disc 2 as the player chose it (the launcher's disc page; setting disc2_path): "" if it is disc 2
+std::string discSecondProblem(const std::string& path) {
+    if (path.empty()) return "No disc image chosen.";
+    const int n = imageDiscNumber(path);
+    if (n == 1) return {};
+    if (n == 0) return "This is disc 1. Choose disc 2 here.";
+    return discProblem(path).empty() ? "This is not disc 2." : discProblem(path);
+}
+bool discSetSecond(const std::string& path) {
+    if (!discSecondProblem(path).empty()) return false;
+    s_discPaths[1] = path;
+    logf("disc", "disc 2: %s (chosen)", path.c_str());
+    return true;
+}
+
+static void loadFst();
+static void logDiscIdentity(const u8* hdr);
+
+// Put disc number (0 = disc 1) in the drive: false if that image is not known or cannot be opened.
+bool discInsert(int number) {
+    if (number < 0 || number > 1 || s_discPaths[number].empty()) return false;
+    if (number == s_discNow) return true;
+    if (!discOpen(s_discPaths[number])) return false;
+    s_discNow = number;
+    loadFst();  // (the debug listing of files: the other disc's)
+    u8 hdr[0x60] = {};
+    if (discRead(0, hdr, sizeof hdr)) logDiscIdentity(hdr);
+    return true;
+}
+
+}  // namespace rt
+static std::string findDisc(int number = 0);  // (below, outside the namespace)
+namespace rt {
+
+// Disc 2 for this disc 1: the one the player chose (setting disc2_path, any folder), else the image
+// next to disc 1, else one in the usual folders (findDisc). *note: why the one chosen before is not used.
+std::string discFindSecondFor(const std::string& first, std::string* note) {
+    const std::string& chosen = settings::get().disc2Path;
+    if (!chosen.empty()) {
+        const std::string problem = discSecondProblem(chosen);
+        if (problem.empty()) return chosen;
+        if (note) *note = "The disc 2 chosen before (" + chosen + ") cannot be used now: " + problem;
+    }
+    if (std::string s = discFindPartner(first, 1); !s.empty()) return s;
+    return ::findDisc(1);
+}
+
+// At boot: disc 2 (discFindSecondFor), logged.
+static void discFindSecond() {
+    std::string note;
+    s_discPaths[1] = discFindSecondFor(s_discPaths[0], &note);
+    if (!note.empty()) logf("disc", "%s", note.c_str());
+    if (!s_discPaths[1].empty()) logf("disc", "disc 2: %s", s_discPaths[1].c_str());
+    else logf("disc", "disc 2 not found: the game asks for it near the middle of the story (choose it on the launcher's disc page; any folder)");
+}
+
+std::string discProblem(const std::string& path, std::string* what, int* number) {
+    if (number) *number = -1;
     if (path.empty()) return "No disc image chosen.";
     std::string err;
     const auto img = disc::open(path, err);
@@ -465,6 +587,7 @@ std::string discProblem(const std::string& path, std::string* what) {
     if (id == "GGSEA4") {
         if (hdr[7] != 0) return "This is revision " + std::to_string(hdr[7]) + " of the disc; Twin Snakes Recomp was made from revision 0.";
         // (header byte 6: the disc number; the game starts from disc 1 and asks for disc 2 later)
+        if (number && hdr[6] <= 1) *number = hdr[6];
         if (hdr[6] != 0) return "This is disc " + std::to_string(hdr[6] + 1) + ". Choose disc 1: the game starts from it.";
         return std::string();
     }
@@ -482,6 +605,7 @@ struct DiscFile {
 static std::vector<DiscFile> s_files;
 
 static void loadFst() {
+    s_files.clear();
     u8 hdr[0x440];
     if (!discRead(0, hdr, sizeof hdr)) return;
     const u32 fstOff = be32(hdr + 0x424), fstSize = be32(hdr + 0x428);
@@ -701,7 +825,9 @@ static u32 bootDisc() {
     if (!discRead(0, hdr, sizeof hdr)) fatal("cannot read the disc header");
     if (memcmp(hdr, "GGSEA4", 6) != 0) fatal("this is not Metal Gear Solid: The Twin Snakes (USA): game ID %.6s", (const char*)hdr);
     if (hdr[7] != 0) fatal("unsupported disc revision %u (rev 0 is supported)", hdr[7]);
-    if (hdr[6] != 0) fatal("this is disc %u of The Twin Snakes: the game starts from disc 1", hdr[6] + 1u);
+    // (R2_BOOT_DISC2: a test of the disc change the other way round - booted from disc 2, the game
+    // asks for disc 1 when a new game starts at the dock)
+    if (hdr[6] != s_discNow) fatal("this is disc %u of The Twin Snakes: the game starts from disc 1", hdr[6] + 1u);
     logDiscIdentity(hdr);
     const u32 dolOff = be32(hdr + 0x420), fstOff = be32(hdr + 0x424), fstSize = be32(hdr + 0x428),
               fstMax = be32(hdr + 0x42C);
@@ -899,14 +1025,16 @@ static void logSessionHeader(int argc, char** argv) {
 // The disc image when none was given (--disc): the usual names in the working folder and
 // orig/, then every .iso / .gcm / .rvz / .wia in the folders a player keeps it in - this
 // program's, the AppImage's, the user data folder (%APPDATA%\Twin Snakes Recomp, ~/.local/share/Twin Snakes Recomp),
-// and on Linux EmuDeck's (~/Emulation/roms/gc) - whose disc ID is GGSEA4.
-static std::string findDisc() {
+// and on Linux EmuDeck's (~/Emulation/roms/gc) - whose disc ID is GGSEA4 and disc number `number`
+// (0 = disc 1).
+static std::string findDisc(int number) {
     namespace fs = std::filesystem;
-    for (const char* p : {"orig/GGSEA4.iso", "orig/GGSEA4.rvz", "GGSEA4.rvz", "GGSEA4.iso"})
-        if (FILE* f = fopen(p, "rb")) {
-            fclose(f);
-            return p;
-        }
+    if (number == 0)
+        for (const char* p : {"orig/GGSEA4.iso", "orig/GGSEA4.rvz", "GGSEA4.rvz", "GGSEA4.iso"})
+            if (FILE* f = fopen(p, "rb")) {
+                fclose(f);
+                return p;
+            }
     std::vector<fs::path> dirs = {fs::current_path()};
     if (const char* base = SDL_GetBasePath()) dirs.push_back(fs::path(std::u8string(base, base + strlen(base))));
     if (const char* ai = getenv("APPIMAGE")) dirs.push_back(fs::path(ai).parent_path());
@@ -931,7 +1059,7 @@ static std::string findDisc() {
             std::string err;
             auto img = disc::open(path, err);
             char id[8] = {};
-            if (img && img->read(0, id, 8) && !memcmp(id, "GGSEA4", 6) && id[6] == 0) return path;  // disc 1
+            if (img && img->read(0, id, 8) && !memcmp(id, "GGSEA4", 6) && id[6] == number && id[7] == 0) return path;
         }
     }
     return {};
@@ -1055,7 +1183,8 @@ int main(int argc, char** argv) {
     }
     mods::codesInit();  // cheat codes (codes.ini), applied every retrace
     rt::update::init();  // a newer release on GitHub? (setting check_updates; a worker thread)
-    viSetRate(settings::get().fps);
+    rt::discord::init();  // Discord Rich Presence (setting discord_presence; a worker thread)
+    viSetRate(settings::appliedFps(settings::get().fps));
     profilerStart();
     diagStart();  // stall reports and perf lines in the log (profiler.cpp)
     s_t0Tb = tbNow();
@@ -1082,6 +1211,9 @@ int main(int argc, char** argv) {
         }
     }
     if (disc.empty()) disc = findDisc();
+    if (disc.empty())  // (only disc 2 chosen before: disc 1 next to it)
+        if (const std::string d2 = settings::get().disc2Path; !d2.empty() && discSecondProblem(d2).empty())
+            disc = discFindPartner(d2, 0);
 #ifdef __ANDROID__
     if (disc.empty()) disc = androidDisc();
     if (disc.empty()) fatal("no disc image picked");
@@ -1096,6 +1228,16 @@ int main(int argc, char** argv) {
         input::init(false);  // scripted input still works without a renderer
     }
     if (!discOpen(disc)) fatal("cannot open the disc image %s", disc.c_str());
+    s_discPaths[0] = disc;
+    discFindSecond();
+    // Disc at start (setting start_disc, GAME > GAMEPLAY; R2_BOOT_DISC2 in tests): disc 2 when its
+    // image is found. The game asks for the other disc when it needs it (a save from disc 1, the story
+    // moving on) and the drive gets it by itself (hle DVDChangeDiskAsync).
+    if (envFlag("R2_BOOT_DISC2") || settings::get().startDisc == 2) {
+        if (discInsert(1)) logf("disc", "starting from disc 2 (%s)", envFlag("R2_BOOT_DISC2") ? "R2_BOOT_DISC2" : "the setting Disc at start");
+        else if (envFlag("R2_BOOT_DISC2")) fatal("R2_BOOT_DISC2: no disc 2 image");
+        else logf("disc", "Disc at start is disc 2, but no disc 2 image was found: starting from disc 1");
+    }
     loadFst();
     Ctx* boot = nullptr;
     threadsInit(boot);

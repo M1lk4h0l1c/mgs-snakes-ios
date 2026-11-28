@@ -287,7 +287,7 @@ void service(Ctx&) {
     s_done = Done::None;
     if (op == Op::Save) {
         if (cinematicSkip()) {
-            gfx::toast("NO SAVE STATE WHILE SKIPPING");
+            gfx::toast("NO SAVE STATE BEFORE THE TITLE SCREEN");
             return;
         }
         finishWrite();

@@ -84,6 +84,7 @@ enum Event : int {
     EV_EXI0,
     EV_EXI1,
     EV_EXI2,
+    EV_DICOVER,  // hw.cpp: the drive's lid opening and closing for a disc change
     EV_COUNT
 };
 void decWrite(u32 v);
@@ -123,12 +124,30 @@ bool discOpen(const std::string& path);
 bool discRead(u64 off, void* dst, u32 len);
 // main.cpp: whether an image is the disc Twin Snakes Recomp needs (Twin Snakes, USA, GGSEA4 revision 0):
 // "" if so, else why not in a sentence; *what: what it is ("Metal Gear Solid: The Twin Snakes (GGSEA4),
-// RVZ image, 1.4 GiB") when it could be read
-std::string discProblem(const std::string& path, std::string* what = nullptr);
+// RVZ image, 1.4 GiB") when it could be read; *number: 0 / 1 for disc 1 / disc 2 of that release (disc 2
+// is a "problem" here: the game starts from disc 1), -1 for anything else
+std::string discProblem(const std::string& path, std::string* what = nullptr, int* number = nullptr);
 std::string discFileAt(u64 off);  // "path+0xoffset" of the disc file containing off (debugging)
+// main.cpp: the two discs. The game starts from disc 1 and asks for disc 2 later; the port finds
+// disc 2 next to disc 1 and changes it without the player (hw.cpp diWantDisc).
+int discNumber();                  // the disc in the drive (0 = disc 1, 1 = disc 2)
+std::string discPath(int number);  // that disc's image, "" if not known
+bool discInsert(int number);       // that disc into the drive (false: no image for it)
+std::string discSecondProblem(const std::string& path);  // "" if the image is disc 2, else why not
+// the other disc of the set next to the image at path (number 0 = disc 1): the same name with the
+// digit changed, else any image of that disc in the folder; "" if none
+std::string discFindPartner(const std::string& path, int number);
+bool discSetSecond(const std::string& path);             // disc 2 as the player chose it (launcher)
+// disc 2 for this disc 1: the one chosen (setting disc2_path, any folder), else next to disc 1, else
+// in the usual folders; "" if none. *note: why the one chosen before cannot be used.
+std::string discFindSecondFor(const std::string& first, std::string* note = nullptr);
+void diWantDisc(int number);  // hw.cpp: the game asked for this disc (hle_game.cpp, DVDChangeDiskAsync)
+void diDiscChosen();          // hw.cpp: disc 2 chosen while the game waits for it: change it now
 void hwInit();
 void viFrameHook();  // called once per guest frame (XFB handoff)
 bool viIsFramebuffer(u32 addr);  // hw.cpp: has the VI been told to scan out this XFB?
+u32 viFlipCount();    // hw.cpp: times the VI was pointed at another frame buffer (flips)
+u32 viFrontBuffer();  // hw.cpp: the frame buffer the VI scans out now (top field), 0 if none yet
 void viSetRate(int fps);   // hw.cpp: retrace rate (60 = 59.94 Hz NTSC, or 90/120/144)
 double viRate();           // current retrace rate in Hz
 u32 viRetraceCount();      // retraces so far
@@ -139,6 +158,14 @@ void gameStateTick();         // hle_game.cpp: every retrace: [state] lines when
 std::string gameStateText();  // hle_game.cpp: what the game is doing, for the log (marker lines): "" while unknown
 u32 gameSym(const char* name);  // hle_game.cpp: an address from config/GGSEA4/symbols.txt, 0 if not identified
 bool cinematicSkip();                         // hle_game.cpp: a cinematic is being skipped
+bool gameInPlay();                            // hle_game.cpp: a stage the player plays (area*), not a menu or cutscene
+bool codecOpen();                             // hle_game.cpp: the codec is on screen (in play)
+bool gameInTitle();                           // hle_game.cpp: the title stage (the title screen and its menus)
+bool firstPersonAim();                        // hle_game.cpp: in play, the view is Snake's own (not the crawl view)
+bool gamePaused();                            // hle_game.cpp: the pause screen is up (HudWindowFlags 0x40000)
+// hle_game.cpp: in play, the item window is open (-1, at the left), the weapon window (1, right), 0 neither;
+// *opening: that window is still opening (the usual HUD drawn with it)
+int hudWindowSide(bool* opening = nullptr);
 void setGameAspect(double aspect);  // hle_game.cpp: the game's camera aspect (widescreen)
 // hw.cpp: a display copy to dest lands at this line of the VI's (front or back) frame buffer
 bool viLocateCopy(u32 dest, u32 strideBytes, u32& line, u32& lines);
@@ -147,6 +174,7 @@ std::string cardImagePath(int slot);                       // the image file of 
 bool cardCurrentImage(int slot, std::vector<u8>& out);     // the inserted card (false: none yet)
 void cardDetach(int slot);  // the file was replaced: keep the game's later writes in memory only
 void cardFlushNow();        // card writes not yet in the image file go there now (before quitting)
+u32 cardCommandCount();     // memory card commands the game has sent so far (any slot)
 // main.cpp: start a new instance with the same arguments, then quit. The new instance goes
 // straight into the game, or to the launcher with toLauncher (R2_LAUNCHER=1/0 in its environment).
 void restartGame(bool toLauncher = false);
@@ -169,15 +197,27 @@ void set(int item, bool on);  // applied at the game's next frame
 namespace gfx {
 bool menuOpen();  // gfx/menu.cpp: the settings menu has the controls (the game sees idle pads)
 bool launcherShowing();  // gfx/menu.cpp: the launcher is up (the game has not started)
+void toast(const std::string& text);  // gfx/menu.cpp: a short message on screen
 // gfx/touch.cpp: on-screen touch controls (Android): every SDL event, drawn inside a frame,
 // merged into port 1's PADStatus (false: not in use)
 void touchEvent(const void* sdlEvent);
 void touchDraw();
 bool touchApply(void* padStatus);
 void setHudAnchoring(bool on);  // gfx/menu.cpp: widescreen HUD pieces at the screen edges (in flight)
+bool frameHadWorld();           // gfx/menu.cpp: the frame last shown drew the 3D scene (not an all-2D screen: the codec)
+u32 shadeRingSeenAt();          // gfx/gx_bridge.cpp: the retrace the crawl view's ring last drew (0: never)
 void noteWidenedAspect(float aspect);  // gfx/menu.cpp: a projection aspect a camera was widened to
+// gfx/gx_bridge.cpp: the EFB (the frame just shown) copied into an RGB565 texture at addr, w x h,
+// as the game's own GXCopyTex would; false if the bridge is not running
+bool snapshotFrameToTexture(u32 addr, u32 w, u32 h);
 void buttonIconsUpdate();  // gfx/button_icons.cpp: Xbox / PlayStation button prompts per the setting, controller and bindings
 void buttonIconsNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes);  // a bound texture (baked prompts)
+int buttonPromptStyle();  // gfx/button_icons.cpp: the prompts' buttons: -1 GameCube (the setting), 0 Xbox, 1 PlayStation
+// gfx/prompt_text.cpp: the game's "PRESS START + B / + A BUTTON TO EXIT" and "PUSH START + A
+// BUTTON" as the MGS2 layout works ("PRESS START BUTTON TO EXIT", "PUSH [View] BUTTON"): a bound
+// texture (palette textures: their palette), and the layout, controller or prompt style changed
+void promptTextNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes, u32 tlutFmt, const u8* tlut, u32 tlutEntries);
+void promptTextUpdate();
 void setMenuTiling(bool on);    // gfx/gx_bridge.cpp: widescreen menu backgrounds tiled into the sides
 void setXfbScaleX(float scale); // gfx/gx_bridge.cpp: the VI's horizontal scaler (hw.cpp, VI HSR)
 }
@@ -186,6 +226,15 @@ namespace input {
 void init(bool pads);  // pads: Aurora PAD (after the window exists); false = R2_INPUT script only
 void poll();  // once per frame: Aurora pads/keyboard -> SI controller state
 void rumble(int chan, u32 cmd);  // SI motor bits: 0 stop, 1 rumble, 2 hard stop
+// the MGS2 button layout's View: the codec (the game's Start + A), sent for a moment (gfx/menu.cpp)
+void codecPress();
+// the MGS2 button layout drives the game: chosen, and port 1 has a controller (as of the last poll)
+bool mgs2LayoutInUse();
+// a Master Collection keyboard layout is chosen and the keyboard or mouse was used last (prompts)
+bool kbmPromptsInUse();
+int kbmLayout();  // the Master Collection keyboard layout: 0 B (keyboard and mouse), 1 A
+// Start held on port 1 for the game while on (hle_game.cpp: Skip intro logos skips the intro)
+void holdStartForGame(bool on);
 bool isPlayStation(int sdlGamepadType);  // an SDL_GamepadType of a PS3 / PS4 / PS5 controller
 bool port1PlayStation();  // port 1's controller is a PlayStation one (as of the last poll; button prompts)
 // the settings' deadzone (round, rescaled) and sensitivity of the control stick or the C-stick; -1..1

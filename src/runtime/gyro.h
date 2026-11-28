@@ -1,5 +1,5 @@
 // Gyro aiming (gyro.cpp): the controller's gyro - the Steam Deck's own, a DualSense's, a Switch
-// Pro Controller's - steers the craft in flight, on top of the main stick. Settings: gyroMode / gyroButton / gyroSpeedX / gyroSpeedY /
+// Pro Controller's - turns Snake's view in first person, on top of the main stick. Settings: gyroMode / gyroButton / gyroSpeedX / gyroSpeedY /
 // gyroInvertY (Controls page).
 #pragma once
 #include <string>
@@ -14,7 +14,7 @@ void init();  // with Aurora's pads: registers the input layer that collects sen
 // once per retrace from input::poll, after PADRead: adds the gyro to port 1's main stick.
 // joy: the input thread's controller lock is held (SDL's controller API may be called)
 void apply(PADStatus& port1, bool joy);
-void setFlight(bool flying);  // each game frame (hle_game.cpp): the player's craft flies
+void setFlight(bool flying);  // each retrace (hle_game.cpp): first-person view (Red Two's name: the craft flies)
 // the controller whose gyro is read (empty: none found) - for the menu
 std::string controllerName();
 

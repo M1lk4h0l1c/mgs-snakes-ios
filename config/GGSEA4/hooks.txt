@@ -41,3 +41,21 @@ entry   VMDsiHandler
 # event, so between passes it waits for one: each pass was a full context save and load here,
 # most of the game thread's time (profile, the opening), and the game thread never idled.
 idle    8004BEE4
+
+# Widescreen: the game's views projected (and culled) for the display aspect (src/runtime/hle_game.cpp)
+hle     MakeProjection
+
+# The codec's background: the frame on screen copied on the GPU (src/runtime/hle_game.cpp)
+hle     XfbToTexture
+
+# The disc change: the drive model swaps to the disc the game asks for (src/runtime/hle_game.cpp, hw.cpp)
+hle     DVDChangeDiskAsync
+
+# The crawl view's dark ring: one full-screen layer in widescreen, or left out (src/runtime/hle_game.cpp)
+hle     OverlayDraw
+
+# Psycho Mantis reads the memory card: the games and saves he finds as set (src/runtime/hle_game.cpp)
+hle     MantisReadCard
+
+# Pass the torture: the torture's own life kept full while the cheat is on (src/runtime/hle_game.cpp)
+hle     TortureUpdate

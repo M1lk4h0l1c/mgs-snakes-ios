@@ -1,4 +1,5 @@
-// Gyro aiming: the controller's gyro steers the craft in flight, on top of the main stick.
+// Gyro aiming: the controller's gyro turns Snake's view in first person, on top of the main
+// stick (Red Two's gyro code; there it steered the craft in flight).
 //
 // Sensors: the Steam Deck's built-in controller through SDL's HIDAPI driver (gyro and
 // accelerometer at 250 Hz; the Deck's firmware already reads 0 at rest), or any controller SDL
@@ -17,19 +18,20 @@
 // Pitch is the controller's own x axis: its far edge up = nose up. Measured on the Deck on its
 // stand: accelerometer (0, 0.36, -0.89) g in SDL's frame - screen leaning back ~22 degrees.
 //
-// Output: in flight the stick sets the craft's turn rate, so the controller's rotation rate
-// becomes a turn rate: at 100% the craft turns as far as the controller (1:1) up to its limit.
-// The game's response, measured with R2_GYRO_TEST and R2_GYRO_LOG (X-wing, Death Star Attack,
-// steady state; heading 4.2 / 8.7 / 18 / 27 / 30 / 42 / 52 / 60 / 70 / 72 deg/s at 9 / 18 / 36 / 54
-// / 58 / 62 / 65 / 68 / 71 / 72 of 72 stick units; pitch 7 / 14 / 58 at 18 / 36 / 72): the rate is
-// half the stick's fraction of its maximum up to 80% of the stick, then three times as steep to
-// the maximum at the edge (72 deg/s heading, 58 pitch). The gyro's rate goes through the inverse
-// of that, added to what the physical stick asks for. The SDK's PADClamp (0x8003D3E0,
-// ClampRegion at r13-0x51C0) drops a dead zone of 15 units and limits the stick to an octagon of
-// 72 (40 on the diagonal) before the game sees it: the sum is given back with the dead zone in
-// front (an anti-dead zone, or slow turns of the controller would do nothing), fractions of a
-// unit carried into the next retrace. Only while the player's craft flies (hle_game.cpp): menus,
-// the pause screen and cutscenes read the stick too.
+// Output: in first-person view (Z / RB held; hle_game.cpp firstPersonAim, not the crawl view) the
+// stick sets how fast the view turns, so the controller's rotation rate becomes a turn rate: at
+// 100% the view turns as far as the controller (1:1) up to the game's limit. The game's response,
+// measured from the player's state in the holding cells (2026-11-26: FirstPersonYaw and
+// FirstPersonPitch, 4096 a turn, read every 15 retraces while R2_STICK_TEST held the stick at
+// 20 / 35 / 50 / 65 / 80 / 90 / 100%): 1 / 10 / 26 / 38 / 38 / 38 / 38 units a frame at 2 / 16 /
+// 39 / 59 / 64 / 68 / 72 of 72 clamped stick units - in proportion up to 80% of the stick, then
+// flat at 38 a frame (200 deg/s at 60 frames a second); pitch the same at its full 37 a frame. The
+// gyro's rate goes through the inverse of that, added to what the physical stick asks for. The
+// SDK's PADClamp (ClampRegion: the same table as Rogue Leader's) drops a dead zone of 15 units and
+// limits the stick to an octagon of 72 (40 on the diagonal) before the game sees it: the sum is
+// given back with the dead zone in front (an anti-dead zone, or slow turns of the controller would
+// do nothing), fractions of a unit carried into the next retrace. Only in first-person view:
+// walking, menus, the codec and cutscenes read the stick too.
 #include "gyro.h"
 
 #include <SDL3/SDL_gamepad.h>
@@ -53,8 +55,8 @@ using aurora::input::SensorKind;
 using aurora::input::SourceId;
 
 constexpr float kRadToDeg = 57.2957795f;
-// the craft's rate at full stick (deg/s; the X-wing's - other craft are a little faster or slower)
-constexpr float kCraftRateX = 72.f, kCraftRateY = 58.f;
+// the view's turn rate at full stick (deg/s: 38 of 4096 a frame at 60 frames a second, both axes)
+constexpr float kCraftRateX = 200.f, kCraftRateY = 200.f;
 constexpr float kTighten = 1.f;  // deg/s: slower rates are scaled down toward 0 (sensor noise)
 constexpr float kRelax = 1.41f;  // player space: a pure yaw or roll still reaches full speed
 constexpr u64 kWindowNs = 16'000'000;  // the rate: mean of the samples this long before the newest
@@ -90,7 +92,7 @@ struct Still {
     float sum[3]{}, gmin[3]{}, gmax[3]{}, amin[3]{}, amax[3]{};
 } s_still;
 
-bool s_flight = false;  // the player's craft flies (hle_game.cpp)
+bool s_flight = false;  // first-person view (hle_game.cpp firstPersonAim; the name is Red Two's: flight)
 bool s_toggle = false;  // GyroMode::Toggle: on
 bool s_buttonWas = false;
 u32 s_samples = 0;  // gyro samples handled (R2_GYRO_LOG)
@@ -466,14 +468,15 @@ void clampStick(int& x, int& y) {
 // a value the game's clamp leaves at v (|v| <= kStickMax): the dead zone put back in front
 s8 unclamp(int v) { return s8(v == 0 ? 0 : v + (v < 0 ? -kDeadZone : kDeadZone)); }
 
-// the craft's turn rate (fraction of its maximum) for a stick fraction s, and back
+// the view's turn rate (fraction of its maximum) for a stick fraction s, and back: in proportion
+// up to 80% of the stick, then the most
 float response(float s) {
     const float a = std::min(std::fabs(s), 1.f);
-    return std::copysign(a <= 0.8f ? a * 0.5f : 0.4f + (a - 0.8f) * 3.f, s);
+    return std::copysign(std::min(a / 0.8f, 1.f), s);
 }
 float inverseResponse(float f) {
     const float a = std::min(std::fabs(f), 1.f);
-    return std::copysign(a <= 0.4f ? a * 2.f : 0.8f + (a - 0.4f) / 3.f, f);
+    return std::copysign(a * 0.8f, f);
 }
 
 }  // namespace
@@ -537,7 +540,7 @@ void applyGyro(PADStatus& st, bool joy) {
     static const bool log = envFlag("R2_GYRO_LOG");
     static u32 s_statusPolls = 0;
     if (log && s_source && s_statusPolls++ % 120 == 0)
-        logf("gyro", "'%s': sensors %s, %u samples, button %s, flight %d, up %.2f %.2f %.2f, bias %.2f %.2f %.2f",
+        logf("gyro", "'%s': sensors %s, %u samples, button %s, first person %d, up %.2f %.2f %.2f, bias %.2f %.2f %.2f",
              s_name.c_str(), s_sensorsOn ? "on" : "off", s_samples, held ? "held" : "up", s_flight, s_up[0], s_up[1],
              s_up[2], s_bias[0], s_bias[1], s_bias[2]);
     bool on = mode == settings::GyroMode::Always || (mode == settings::GyroMode::Held && held) ||
@@ -554,10 +557,11 @@ void applyGyro(PADStatus& st, bool joy) {
         turn *= mag / kTighten;
         pitch *= mag / kTighten;
     }
-    // the craft's rate the gyro asks for, as a fraction of its maximum: right = +x, nose up =
-    // stick pulled back = -y (flight controls)
+    // the view's rate the gyro asks for, as a fraction of its maximum: right = +x, the far edge
+    // up = look up = stick up = +y (the game's first-person view; flight controls had it the
+    // other way)
     const float g[2] = {turn * float(s.gyroSpeedX) / 100.f / kCraftRateX,
-                        (s.gyroInvertY ? pitch : -pitch) * float(s.gyroSpeedY) / 100.f / kCraftRateY};
+                        (s.gyroInvertY ? -pitch : pitch) * float(s.gyroSpeedY) / 100.f / kCraftRateY};
     int phys[2] = {st.stickX, st.stickY};
     clampStick(phys[0], phys[1]);
     int out[2];

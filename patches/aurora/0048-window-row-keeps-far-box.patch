@@ -1,0 +1,61 @@
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -260,6 +260,13 @@ void AuroraSetHudAnchoring(bool anchor);
+  */
+ void AuroraSetHudWindowSide(int side);
+ 
++/**
++ * The HUD window (AuroraSetHudWindowSide) is still opening and the usual HUD is drawn with it (the
++ * other side's pieces too): a piece reaching into the far fifth of the 4:3 frame is not taken into
++ * the window's rows then. Once the window is fully open its rows may slide out that far.
++ */
++void AuroraSetHudWindowOpening(bool opening);
++
+ /**
+  * Letterbox bars left out: an orthographic draw of two full-width quads, one from the top edge and
+  * one from the bottom edge, over a picture drawn to the whole frame (a game's cinematic bars).
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -78,6 +78,11 @@ void AuroraSetHudWindowSide(int side) {
+   g_gxState.hudWindowSide = side < 0 ? -1 : side > 0 ? 1 : 0;
+ }
+ 
++void AuroraSetHudWindowOpening(bool opening) {
++  aurora::gx::fifo::drain();
++  g_gxState.hudWindowOpening = opening;
++}
++
+ void AuroraSetNoLetterbox(bool on) {
+   aurora::gx::fifo::drain();
+   g_gxState.noLetterbox = on;
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -842,10 +842,16 @@ int attached_side(float minX, float maxX, float minY, float maxY) noexcept {
+ // own; the third stayed at its 4:3 place in the middle of the screen and the fourth went to the
+ // other edge (the user's recording, 2026-11-26). Thin pieces in the band (the LIFE bar over the
+ // weapon window's top row) do not count; labels follow their box (contained / attached).
++// While the window is still opening (AuroraSetHudWindowOpening) the usual HUD is drawn with it, and a
++// piece reaching into the far fifth of the 4:3 frame (past 0.80) is the other side's equipped box,
++// not the row: a quick tap of L / R only flashes the window, and the equipped item's box (frame
++// -0.953..-0.586, icon -0.879..-0.598) went into the middle with the weapon window's row. Once the
++// window is open the other box is gone, and a row's box sliding in at the far end while the row
++// scrolls reaches that far: it stays with the row.
+ int row_side(float minX, float maxX, float minY, float maxY, int ws) noexcept {
+   constexpr float tol = 0.03f;
+   const float h = maxY - minY, w = maxX - minX;
+-  if (w > 0.5f) {
++  if (w > 0.5f || (g_gxState.hudWindowOpening && (ws < 0 ? maxX > 0.80f : minX < -0.80f))) {
+     return 0;
+   }
+   for (const auto& list : sAnchored) {
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -395,6 +395,8 @@ struct GXState {
+   bool hudAnchoring = false;
+   // A window of the HUD open at one side (AuroraSetHudWindowSide): -1 left, 1 right, 0 none.
+   int hudWindowSide = 0;
++  // That window still opening, drawn with the usual HUD (AuroraSetHudWindowOpening).
++  bool hudWindowOpening = false;
+   // Letterbox bars left out (AuroraSetNoLetterbox).
+   bool noLetterbox = false;
+   u32 dispCopyCount = 0;           // display copies so far: frame boundaries for the HUD's bookkeeping

@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include "cheat_list.h"
+
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 
@@ -21,6 +23,29 @@ const char* const kHotkeyNames[HkCount] = {"save_state", "load_state", "next_slo
                                            "log_marker"};
 
 bool parseBool(const std::string& v) { return v == "1" || v == "true" || v == "on" || v == "yes"; }
+
+// cheat_items= / cheat_weapons=: keys from cheat_list.h, comma-separated -> bit i for entry i
+template <size_t N>
+unsigned long long parseNames(const std::string& v, const cheats::Give (&list)[N]) {
+    unsigned long long bits = 0;
+    size_t at = 0;
+    while (at <= v.size()) {
+        size_t end = v.find_first_of(",+", at);  // (+ too: R2_SET lists)
+        if (end == std::string::npos) end = v.size();
+        const std::string name = v.substr(at, end - at);
+        for (size_t i = 0; i < N; i++)
+            if (name == list[i].key) bits |= 1ull << i;
+        at = end + 1;
+    }
+    return bits;
+}
+template <size_t N>
+std::string namesOf(unsigned long long bits, const cheats::Give (&list)[N]) {
+    std::string s;
+    for (size_t i = 0; i < N; i++)
+        if (bits >> i & 1) s += (s.empty() ? "" : ",") + std::string(list[i].key);
+    return s;
+}
 
 #ifndef _WIN32
 std::string dmiField(const char* name) {
@@ -55,37 +80,68 @@ void set(const std::string& key, const std::string& value) {
     const int n = atoi(value.c_str());
     if (key == "launcher") s.launcher = parseBool(value);
     else if (key == "disc_path") s.discPath = value;
+    else if (key == "disc2_path") s.disc2Path = value;
     else if (key == "fullscreen") s.fullscreen = parseBool(value);
     else if (key == "resolution") { if (n >= 0 && n < int(Resolution::Count)) s.resolution = Resolution(n); }
     else if (key == "msaa") s.msaa = n >= 4 ? 4 : 1;
     else if (key == "anisotropy") s.anisotropy = n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
     else if (key == "aspect") {
-        if (n >= 0 && n <= 3) s.aspect = Aspect(n);
-        else if (n == 4) s.aspect = Aspect::R21_9;  // 32:9 (retired: kMaxAspect)
-        else if (n == 5) s.aspect = Aspect::Window;
+        if (n >= 0 && n < int(Aspect::Count)) s.aspect = Aspect(n);
     }
     else if (key == "fps") { for (int f : kFpsChoices) if (f == n) s.fps = n; }
     else if (key == "show_fps") s.showFps = parseBool(value);
     else if (key == "ubershaders") s.ubershaders = parseBool(value);
     else if (key == "precompile_shaders") s.precompileShaders = parseBool(value);
     else if (key == "hud_edges") s.hudEdges = parseBool(value);
+    else if (key == "no_letterbox") s.noLetterbox = parseBool(value);
+    else if (key == "crawl_shade") s.crawlShade = parseBool(value);
+    else if (key == "controller_port") s.controllerPort = std::clamp(n, 1, 4);  // (R2_SET; never written)
+    else if (key == "start_disc") s.startDisc = n == 2 ? 2 : 1;
+    else if (key == "mantis_card") {
+        for (int i = 0; i < kMantisCardCount; i++)
+            if (value == kMantisCardNames[i]) s.mantisCard = i - 1;
+    }
+    else if (key == "mantis_saves") {
+        for (int i = 0; i < 3; i++)
+            if (value == kMantisSavesNames[i]) s.mantisSaves = i - 1;
+    }
+    else if (key == "button_layout") s.buttonLayout = value == "gamecube" ? 1 : 0;
+    else if (key == "keyboard_layout") s.keyboardLayout = value == "gamecube" ? 2 : value == "mc_a" ? 1 : 0;
+    else if (key == "mouse_speed") s.mouseSpeed = std::clamp(n, 25, 400);
     else if (key == "tile_menus") s.tileMenus = parseBool(value);
     else if (key == "game_dither") s.gameDither = parseBool(value);
     else if (key == "volume") s.volume = n < 0 ? 0 : n > 100 ? 100 : n;
     else if (key == "background_audio") s.backgroundAudio = parseBool(value);
     else if (key == "check_updates") s.checkUpdates = parseBool(value);
+    else if (key == "discord_presence") s.discordPresence = parseBool(value);
     else if (key == "speakers") {
         for (int i = 0; i < int(Speakers::Count); i++)
             if (value == speakersName(Speakers(i))) s.speakers = Speakers(i);
     }
     else if (key == "skip_logos") s.skipLogos = parseBool(value);
     else if (key == "fast_disc") s.fastDisc = parseBool(value);
-    else if (key == "skip_cutscenes") s.skipCutscenes = parseBool(value);
+    else if (key == "skip_cutscenes") {}  // (retired: the game skips its own cutscenes on Start)
     else if (key == "invincible") s.invincible = parseBool(value);
-    else if (key == "infinite_lives") s.infiniteLives = parseBool(value);
+    else if (key == "pass_torture") s.passTorture = parseBool(value);
     else if (key == "infinite_ammo") s.infiniteAmmo = parseBool(value);
-    else if (key == "perfect_stats") s.perfectStats = parseBool(value);
-    else if (key == "all_craft") s.allCraft = parseBool(value);
+    else if (key == "infinite_o2") s.infiniteO2 = parseBool(value);
+    else if (key == "infinite_grip") s.infiniteGrip = parseBool(value);
+    else if (key == "no_reload") s.noReload = parseBool(value);
+    else if (key == "stealth_suit") s.stealthSuit = parseBool(value);
+    else if (key == "bandana") s.bandana = parseBool(value);
+    else if (key == "cheat_items") s.cheatItems = parseNames(value, cheats::kItems);
+    else if (key == "cheat_weapons") s.cheatWeapons = unsigned(parseNames(value, cheats::kWeapons));
+    else if (key == "pal_key") {
+        for (int i = 0; i < 5; i++)
+            if (value == cheats::kPalKeyNames[i]) s.palKey = i - 1;
+    }
+    else if (key == "max_grip") s.maxGrip = parseBool(value);
+    else if (key == "radar_alert") s.radarAlert = parseBool(value);
+    else if (key == "rank_low_time") s.rankLowTime = parseBool(value);
+    else if (key == "rank_no_saves") s.rankNoSaves = parseBool(value);
+    else if (key == "rank_no_continues") s.rankNoContinues = parseBool(value);
+    else if (key == "rank_999_kills") s.rank999Kills = parseBool(value);
+    else if (key == "rank_no_rations") s.rankNoRations = parseBool(value);
     else if (key == "achievements") s.achievements = parseBool(value);
     else if (key == "ra_user") s.raUser = value;
     else if (key == "ra_token") s.raToken = value;
@@ -109,10 +165,11 @@ void set(const std::string& key, const std::string& value) {
         s.buttonPrompts = parseBool(value) ? ButtonPrompts::Auto : ButtonPrompts::GameCube;
     else if (key == "gyro") { if (n >= 0 && n < int(GyroMode::Count)) s.gyroMode = GyroMode(n); }
     else if (key == "gyro_button") s.gyroButton = value;
-    else if (key == "bumper_clicks") s.bumperClicks = parseBool(value);
+    else if (key == "bumper_clicks") {}  // (the triggers' clicks on LB / RB: removed, they stay on the triggers)
     else if (key == "gyro_speed_x") s.gyroSpeedX = std::clamp(n, kGyroSpeedMin, kGyroSpeedMax);
     else if (key == "gyro_speed_y") s.gyroSpeedY = std::clamp(n, kGyroSpeedMin, kGyroSpeedMax);
     else if (key == "gyro_invert_y") s.gyroInvertY = parseBool(value);
+    else if (key == "invert_y") s.invertY = parseBool(value);
     else if (key == "state_slot") s.stateSlot = n < 1 ? 1 : n > 8 ? 8 : n;
     else {
         for (int a = 0; a < HkCount; a++) {
@@ -202,17 +259,29 @@ std::string summary() {
     const Settings& s = s_settings;
     char b[4096];
     snprintf(b, sizeof b,
-             "disc_path=%s launcher=%d check_updates=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d hud_edges=%d tile_menus=%d game_dither=%d "
-             "show_fps=%d volume=%d background_audio=%d speakers=%s skip_logos=%d skip_cutscenes=%d fast_disc=%d invincible=%d "
-             "infinite_lives=%d infinite_ammo=%d perfect_stats=%d all_craft=%d custom_textures=%d prefetch_textures=%d "
-             "textures_folder=%s button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d bumper_clicks=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
-             s.discPath.empty() ? "-" : s.discPath.c_str(), s.launcher, s.checkUpdates, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.hudEdges,
-             s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.skipLogos, s.skipCutscenes,
-             s.fastDisc, s.invincible, s.infiniteLives, s.infiniteAmmo, s.perfectStats, s.allCraft, s.customTextures,
-             s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.bumperClicks, gyroModeName(s.gyroMode),
+             "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d hud_edges=%d tile_menus=%d game_dither=%d "
+             "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
+             "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
+             "textures_folder=%s button_layout=%s keyboard_layout=%s mouse_speed=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
+             s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.hudEdges,
+             s.tileMenus, s.gameDither, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc, s.controllerPort,
+             kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
+             s.fastDisc, s.invincible, s.passTorture, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
+             s.customTextures,
+             s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
+             keyboardLayoutName(s.keyboardLayout), s.mouseSpeed, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, gyroModeName(s.gyroMode),
              s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.stateSlot, s.achievements, s.raUser.empty() ? "-" : s.raUser.c_str(),
              s.raNotifications, s.raEncore);
-    return b;
+    // Dolphin's codes, built in
+    char c[256];
+    snprintf(c, sizeof c,
+             " pal_key=%s max_grip=%d radar_alert=%d rank_low_time=%d rank_no_saves=%d rank_no_continues=%d "
+             "rank_999_kills=%d rank_no_rations=%d",
+             cheats::kPalKeyNames[std::clamp(s.palKey, -1, 3) + 1], s.maxGrip, s.radarAlert, s.rankLowTime, s.rankNoSaves,
+             s.rankNoContinues, s.rank999Kills, s.rankNoRations);
+    const std::string items = namesOf(s.cheatItems, cheats::kItems), weapons = namesOf(s.cheatWeapons, cheats::kWeapons);
+    return std::string(b) + " cheat_items=" + (items.empty() ? "-" : items) + " cheat_weapons=" +
+           (weapons.empty() ? "-" : weapons) + c;
 }
 
 void save() {
@@ -225,8 +294,10 @@ void save() {
         return;
     }
     fprintf(f, "# Twin Snakes Recomp settings (also editable in game: F1 or the controller's Back/Select button)\n");
-    fprintf(f, "# your Twin Snakes disc image (chosen in the launcher); empty: one next to Twin Snakes Recomp, else it asks\n");
+    fprintf(f, "# your Twin Snakes disc 1 image (chosen in the launcher); empty: one next to Twin Snakes Recomp, else it asks\n");
     fprintf(f, "disc_path=%s\n", s.discPath.c_str());
+    fprintf(f, "# your disc 2 image (chosen in the launcher; any folder); empty: the one next to disc 1\n");
+    fprintf(f, "disc2_path=%s\n", s.disc2Path.c_str());
     fprintf(f, "# the launcher (these settings before the game starts); 0: straight into the game\n");
     fprintf(f, "launcher=%d\n", s.launcher);
     fprintf(f, "fullscreen=%d\n", s.fullscreen);
@@ -236,8 +307,8 @@ void save() {
     fprintf(f, "msaa=%d\n", s.msaa);
     fprintf(f, "# anisotropic filtering forced on: 1 off (the game's own), 2, 4, 8, 16\n");
     fprintf(f, "anisotropy=%d\n", s.anisotropy);
-    fprintf(f, "# 0 4:3, 1 16:9, 2 16:10, 3 21:9, 5 match the window (at most 21:9)\n");
-    fprintf(f, "aspect=%d\n", s.aspect == Aspect::Window ? 5 : int(s.aspect));
+    fprintf(f, "# 0 4:3, 1 16:9, 2 16:10, 3 21:9, 4 32:9, 5 match the window (at most 32:9)\n");
+    fprintf(f, "aspect=%d\n", int(s.aspect));
     fprintf(f, "fps=%d\n", s.fps);
     fprintf(f, "show_fps=%d\n", s.showFps);
     fprintf(f, "# a generic shader draws objects whose own shader is still compiling (no pop-in)\n");
@@ -245,6 +316,20 @@ void save() {
     fprintf(f, "# every shader this PC has seen compiled before the game starts (0: start at once, shaders compile in play)\n");
     fprintf(f, "precompile_shaders=%d\n", s.precompileShaders);
     fprintf(f, "hud_edges=%d\n", s.hudEdges);
+    fprintf(f, "# cutscenes and event cameras without the black bars above and below (1)\n");
+    fprintf(f, "no_letterbox=%d\n", s.noLetterbox);
+    fprintf(f, "# the dark ring of the crawl view (first person in a duct or under a wall); 0: left out\n");
+    fprintf(f, "crawl_shade=%d\n", s.crawlShade);
+    fprintf(f, "# what Psycho Mantis finds on the memory card: card (as it is), melee, sunshine, windwaker, eternaldarkness, all, none\n");
+    fprintf(f, "mantis_card=%s\n", kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1]);
+    fprintf(f, "# the saves he counts: game (as played), few (8 or fewer), many (more than 8)\n");
+    fprintf(f, "mantis_saves=%s\n", kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1]);
+    fprintf(f, "# a controller's buttons: mgs2 (as in Metal Gear Solid 2, Master Collection) or gamecube (as bound)\n");
+    fprintf(f, "button_layout=%s\n", s.buttonLayout ? "gamecube" : "mgs2");
+    fprintf(f, "# the keyboard and mouse: mc_b / mc_a (Metal Gear Solid 2 Master Collection's layout B / A) or gamecube (as bound)\n");
+    fprintf(f, "keyboard_layout=%s\n", keyboardLayoutName(s.keyboardLayout));
+    fprintf(f, "# first-person mouse look speed, percent\n");
+    fprintf(f, "mouse_speed=%d\n", s.mouseSpeed);
     fprintf(f, "tile_menus=%d\n", s.tileMenus);
     fprintf(f, "# the game's own dither pattern (made for 640x480: a grid at higher resolutions)\n");
     fprintf(f, "game_dither=%d\n", s.gameDither);
@@ -253,18 +338,43 @@ void save() {
     fprintf(f, "background_audio=%d\n", s.backgroundAudio);
     fprintf(f, "# ask GitHub for a newer release at start (the menu offers to install it)\n");
     fprintf(f, "check_updates=%d\n", s.checkUpdates);
+    fprintf(f, "# the disc the game starts from: 1 or 2 (2 when its image is found)\n");
+    fprintf(f, "start_disc=%d\n", s.startDisc);
+    fprintf(f, "# Discord Rich Presence: your Discord profile shows where Snake is (through the Discord app on this PC)\n");
+    fprintf(f, "discord_presence=%d\n", s.discordPresence);
     fprintf(f, "# auto (the system's speaker setup), stereo (Pro Logic II matrix-encoded), 5.1 or 7.1\n");
     fprintf(f, "speakers=%s\n", speakersName(s.speakers));
+    fprintf(f, "# start on the title screen (the logos and the intro movie skipped)\n");
     fprintf(f, "skip_logos=%d\n", s.skipLogos);
-    fprintf(f, "skip_cutscenes=%d\n", s.skipCutscenes);
     fprintf(f, "# disc reads at SSD speed rather than the GameCube drive's 3 MB/s (shorter loading)\n");
     fprintf(f, "fast_disc=%d\n", s.fastDisc);
+    fprintf(f, "# cheats: Snake's life kept full, every weapon's ammo kept at its most, the O2 gauge kept full\n");
     fprintf(f, "invincible=%d\n", s.invincible);
-    fprintf(f, "infinite_lives=%d\n", s.infiniteLives);
+    fprintf(f, "# Ocelot's torture: Snake's life kept full in cutscene and event stages too (he holds out)\n");
+    fprintf(f, "pass_torture=%d\n", s.passTorture);
     fprintf(f, "infinite_ammo=%d\n", s.infiniteAmmo);
-    fprintf(f, "perfect_stats=%d\n", s.perfectStats);
-    fprintf(f, "# every craft a mission allows in its hangar (the craft passcodes and medal rewards)\n");
-    fprintf(f, "all_craft=%d\n", s.allCraft);
+    fprintf(f, "infinite_o2=%d\n", s.infiniteO2);
+    fprintf(f, "# grip time that does not run down, magazines that stay full, the stealth suit and the bandana given\n");
+    fprintf(f, "infinite_grip=%d\n", s.infiniteGrip);
+    fprintf(f, "no_reload=%d\n", s.noReload);
+    fprintf(f, "stealth_suit=%d\n", s.stealthSuit);
+    fprintf(f, "bandana=%d\n", s.bandana);
+    fprintf(f, "# Dolphin's codes for this game, built in: items and weapons given (comma-separated keys:\n");
+    fprintf(f, "# items %s;\n", namesOf(~0ull, cheats::kItems).c_str());
+    fprintf(f, "# weapons %s)\n", namesOf(~0ull, cheats::kWeapons).c_str());
+    fprintf(f, "cheat_items=%s\n", namesOf(s.cheatItems, cheats::kItems).c_str());
+    fprintf(f, "cheat_weapons=%s\n", namesOf(s.cheatWeapons, cheats::kWeapons).c_str());
+    fprintf(f, "# the PAL key's form held: game (as the game has it), none, warm, cold or hot\n");
+    fprintf(f, "pal_key=%s\n", cheats::kPalKeyNames[std::clamp(s.palKey, -1, 3) + 1]);
+    fprintf(f, "# the grip level at its most; the radar kept as in an alert\n");
+    fprintf(f, "max_grip=%d\n", s.maxGrip);
+    fprintf(f, "radar_alert=%d\n", s.radarAlert);
+    fprintf(f, "# the end-of-game rank's figures: a low total time, no saves, no continues, 999 kills, no rations used\n");
+    fprintf(f, "rank_low_time=%d\n", s.rankLowTime);
+    fprintf(f, "rank_no_saves=%d\n", s.rankNoSaves);
+    fprintf(f, "rank_no_continues=%d\n", s.rankNoContinues);
+    fprintf(f, "rank_999_kills=%d\n", s.rank999Kills);
+    fprintf(f, "rank_no_rations=%d\n", s.rankNoRations);
     fprintf(f, "# texture packs in the textures folder next to this file (Dolphin's format)\n");
     fprintf(f, "custom_textures=%d\n", s.customTextures);
     fprintf(f, "# texture packs loaded into memory before the game starts (up to half the RAM)\n");
@@ -281,10 +391,10 @@ void save() {
     fprintf(f, "cstick_sensitivity=%d\n", s.cStickSensitivity);
     fprintf(f, "# how turning follows the control stick: smooth, linear or gamecube (the game's own curve)\n");
     fprintf(f, "stick_curve=%s\n", stickCurveName(s.stickCurve));
-    fprintf(f, "# gyro aiming in flight: 0 off, 1 always, 2 while the button is held, 3 the button toggles it, 4 off while held\n");
+    fprintf(f, "# first-person view: stick up looks down, down looks up (1)\n");
+    fprintf(f, "invert_y=%d\n", s.invertY);
+    fprintf(f, "# gyro aiming in first-person view: 0 off, 1 always, 2 while the button is held, 3 the button toggles it, 4 off while held\n");
     fprintf(f, "gyro=%d\n", int(s.gyroMode));
-    fprintf(f, "# the triggers' clicks (full boost / brake) on LB / RB, the triggers analog only, Z on the right stick click\n");
-    fprintf(f, "bumper_clicks=%d\n", s.bumperClicks);
     fprintf(f, "# SDL gamepad button name: misc3 / misc4 the Steam Deck's left / right stick touch, paddle1-4 R4 L4 R5 L5\n");
     fprintf(f, "gyro_button=%s\n", s.gyroButton.c_str());
     fprintf(f, "# percent (%d-%d): turning (left / right) and pitch (up / down)\n", kGyroSpeedMin, kGyroSpeedMax);
@@ -329,10 +439,13 @@ const char* aspectName(Aspect a) {
     case Aspect::R16_9: return "16:9 widescreen";
     case Aspect::R16_10: return "16:10";
     case Aspect::R21_9: return "21:9 ultrawide";
+    case Aspect::R32_9: return "32:9 super ultrawide";
     case Aspect::Window: return "Match window";
     default: return "?";
     }
 }
+
+const char* keyboardLayoutName(int layout) { return layout == 2 ? "gamecube" : layout == 1 ? "mc_a" : "mc_b"; }
 
 const char* buttonPromptsName(ButtonPrompts p) {
     switch (p) {
@@ -385,7 +498,8 @@ float aspectValue(Aspect a) {
     switch (a) {
     case Aspect::R16_9: return 16.f / 9.f;
     case Aspect::R16_10: return 16.f / 10.f;
-    case Aspect::R21_9: return 64.f / 27.f;  // 2560x1080 / 3440x1440 class panels
+    case Aspect::R21_9: return 64.f / 27.f;  // 2560x1080 / 3440x1440 / 5120x2160 class panels
+    case Aspect::R32_9: return 32.f / 9.f;   // 5120x1440 / 7680x2160
     case Aspect::Window: return -1.f;
     default: return 4.f / 3.f;  // the game's own aspect, pillarboxed in a wider window
     }

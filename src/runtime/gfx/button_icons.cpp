@@ -424,6 +424,10 @@ void buttonIconsNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes) {
     }
 }
 
+int buttonPromptStyle() {
+    return settings::get().buttonPrompts == settings::ButtonPrompts::GameCube ? -1 : int(currentStyle());
+}
+
 // (re)applies the setting and the current bindings; cheap when nothing changed
 void buttonIconsUpdate() {
     static bool previewed = false;  // R2_BUTTON_PREVIEW=<dir>: the drawn buttons as PNGs

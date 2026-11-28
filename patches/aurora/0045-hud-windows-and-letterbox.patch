@@ -1,0 +1,191 @@
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -253,6 +253,20 @@
+ void AuroraSetHudAnchoring(bool anchor);
+ 
+ /**
++ * With HUD anchoring: a window of the HUD is open at one side (-1 left, 1 right, 0 none), laid out
++ * in the 4:3 frame from that side's edge (a list there and a panel next to it, e.g. a game's item
++ * window): every 2D piece reaching from that side to past the middle goes to that edge with it,
++ * so the window stays together.
++ */
++void AuroraSetHudWindowSide(int side);
++
++/**
++ * Letterbox bars left out: an orthographic draw of two full-width quads, one from the top edge and
++ * one from the bottom edge, over a picture drawn to the whole frame (a game's cinematic bars).
++ */
++void AuroraSetNoLetterbox(bool on);
++
++/**
+  * Ubershaders: 0 off (a draw whose pipeline is still compiling is skipped), 1 hybrid (a generic
+  * shader draws it meanwhile; default), 2 exclusive (every draw uses the generic shader: testing).
+  */
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -73,6 +73,16 @@
+   g_gxState.hudAnchoring = anchor;
+ }
+ 
++void AuroraSetHudWindowSide(int side) {
++  aurora::gx::fifo::drain();
++  g_gxState.hudWindowSide = side < 0 ? -1 : side > 0 ? 1 : 0;
++}
++
++void AuroraSetNoLetterbox(bool on) {
++  aurora::gx::fifo::drain();
++  g_gxState.noLetterbox = on;
++}
++
+ void AuroraSetWidenedAspects(const float* aspects, u32 count) {
+   aurora::gx::fifo::drain();
+   count = std::min<u32>(count, static_cast<u32>(g_gxState.widenedAspects.size()));
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -709,6 +709,22 @@
+   return false;
+ }
+ 
++// A HUD window's piece hanging from one that went to a side (this frame or the last): within its
++// width, touching its top or bottom (The Twin Snakes' EQUIP tab under the description panel, the
++// equipped item's box under that). 1: right, -1: left, 0: neither.
++int attached_side(float minX, float maxX, float minY, float maxY) noexcept {
++  constexpr float tol = 0.02f, gap = 0.03f;
++  for (const auto& list : sAnchored) {
++    for (const auto& r : list) {
++      if (minX >= r.minX - tol && maxX <= r.maxX + tol &&
++          (std::abs(maxY - r.minY) <= gap || std::abs(minY - r.maxY) <= gap)) {
++        return r.right ? 1 : -1;
++      }
++    }
++  }
++  return 0;
++}
++
+ // 1: inside a piece anchored right, -1: left, 0: neither
+ int contained_side(float minX, float maxX, float minY, float maxY) noexcept {
+   constexpr float tol = 0.02f;
+@@ -749,6 +765,50 @@
+   return 0;
+ }
+ 
++// The NDC extent (minX, maxX, minY, maxY) of vertices [first, first + count) of an orthographic draw
++bool ortho_extent(GXVtxFmt fmt, const u8* verts, u32 first, u32 count, u32 vtxSize, float out[4]) noexcept {
++  const auto& proj = g_gxState.proj;
++  const PosLayout layout = pos_layout(fmt);
++  out[0] = out[2] = 1e30f;
++  out[1] = out[3] = -1e30f;
++  for (u32 i = first; i < first + count; ++i) {
++    Vec4<float> mv;
++    if (!vertex_mv_pos(layout, verts + i * vtxSize, mv)) {
++      return false;
++    }
++    const float w = proj.m3[0] * mv[0] + proj.m3[1] * mv[1] + proj.m3[2] * mv[2] + proj.m3[3];
++    float x = proj.m0[0] * mv[0] + proj.m0[1] * mv[1] + proj.m0[2] * mv[2] + proj.m0[3];
++    float y = proj.m1[0] * mv[0] + proj.m1[1] * mv[1] + proj.m1[2] * mv[2] + proj.m1[3];
++    if (w != 0.f) {
++      x /= w;
++      y /= w;
++    }
++    out[0] = std::min(out[0], x);
++    out[1] = std::max(out[1], x);
++    out[2] = std::min(out[2], y);
++    out[3] = std::max(out[3], y);
++  }
++  return true;
++}
++
++// Letterbox bars: one orthographic draw of two quads across the whole width, one from the top edge
++// and one from the bottom edge, neither reaching the middle (The Twin Snakes' cutscenes and event
++// cameras: lines 0-32 and 352-448 of its 512x448 frame, sliding in and out; the picture is drawn
++// to the whole frame behind them).
++bool letterbox_bars(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim) noexcept {
++  if (g_gxState.projType != GX_ORTHOGRAPHIC || prim != GX_QUADS || vtxCount != 8) {
++    return false;
++  }
++  float a[4], b[4];
++  if (!ortho_extent(fmt, verts, 0, 4, vtxSize, a) || !ortho_extent(fmt, verts, 4, 4, vtxSize, b)) {
++    return false;
++  }
++  const auto across = [](const float* e) { return e[0] <= -0.95f && e[1] >= 0.95f; };
++  const auto top = [](const float* e) { return e[3] >= 0.98f && e[2] >= 0.3f; };
++  const auto bottom = [](const float* e) { return e[2] <= -0.98f && e[3] <= -0.3f; };
++  return across(a) && across(b) && ((top(a) && bottom(b)) || (top(b) && bottom(a)));
++}
++
+ // R2_2D_LOG=<seconds>: every orthographic draw of one frame after that many seconds (counted from
+ // the first draw), with its extent in NDC of the 4:3 frame, primitive, vertex count, blend and first
+ // texture: how a 2D screen is laid out, for the widescreen layout rules here.
+@@ -799,6 +859,14 @@
+   Log.info("2D prim {:02X} n {} x {:.3f}..{:.3f} y {:.3f}..{:.3f} blend {} {}/{} tex {}x{} {}", prim, vtxCount, minX,
+            maxX, minY, maxY, static_cast<int>(s.blendMode), static_cast<int>(s.blendFacSrc),
+            static_cast<int>(s.blendFacDst), tw, th, tex);
++  if (prim == GX_QUADS && vtxCount > 4 && vtxCount <= 16) { // (each quad: two letterbox bars in one draw)
++    for (u32 q = 0; q < vtxCount / 4; ++q) {
++      float e[4];
++      if (ortho_extent(fmt, verts, q * 4, 4, vtxSize, e)) {
++        Log.info("2D   quad {} x {:.3f}..{:.3f} y {:.3f}..{:.3f}", q, e[0], e[1], e[2], e[3]);
++      }
++    }
++  }
+ }
+ 
+ ProjScale ortho_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim, float k,
+@@ -860,6 +928,28 @@
+         return {s, 1.f / v, 1.f, 1.f - s * maxX};
+       }
+     }
++    // A window of the HUD open at one side (AuroraSetHudWindowSide; The Twin Snakes' item window:
++    // its list at the 4:3 frame's left edge, and the description panel, the LIFE bar above it and
++    // the EQUIP box below it reaching from x -0.46 to the right - those stayed in the middle while
++    // the list went to the edge): pieces reaching from that side to past the middle go to that
++    // edge together, and what lies inside them or hangs from them follows. The weapon window
++    // (right) has the same panel and EQUIP tab at the same places, its list at the right edge
++    // next to the panel's right end: they go right with the list. Pieces reaching further than
++    // 0.8 to the other side (the radar, the weapon box, the credits) and centered ones (subtitles,
++    // the call prompt) go by the rules below.
++    if (const int ws = g_gxState.hudWindowSide; ws != 0) {
++      if (ws < 0 ? (minX <= -0.40f && maxX <= 0.80f) : (maxX >= 0.40f && minX >= -0.80f)) {
++        note_anchored(minX, maxX, minY, maxY, ws > 0);
++        return ws > 0 ? toRight : toLeft;
++      }
++      if (const int side = contained_side(minX, maxX, minY, maxY); side == ws) {
++        return side > 0 ? toRight : toLeft;
++      }
++      if (const int side = attached_side(minX, maxX, minY, maxY); side == ws) {
++        note_anchored(minX, maxX, minY, maxY, ws > 0);
++        return side > 0 ? toRight : toLeft;
++      }
++    }
+     if (const int side = scissor_side(); side != 0) {
+       float x0, x1, y0, y1;
+       scissor_ndc(x0, x1, y0, y1);
+@@ -1571,6 +1661,15 @@
+ 
+   const u8* verts = reader.data() + reader.offset();
+   log_2d_draw(fmt, verts, vtxCount, vtxSize, static_cast<u8>(prim));
++  if (g_gxState.noLetterbox && letterbox_bars(fmt, verts, vtxCount, vtxSize, prim)) {
++    static bool told = false;
++    if (!told) {
++      told = true;
++      Log.info("letterbox bars left out");
++    }
++    reader.take(totalVtxBytes);
++    return;
++  }
+   // A draw with nothing changed since the previous one (glyphs of a text, pieces of an element)
+   // keeps its widescreen scales: no per-draw work, and an element moves as one.
+   // (Screen-position sprites each have their own center, draws filling the screen their own
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -393,6 +393,10 @@
+   float projYAdd = 0.f;         // NDC shift in y (screen-position sprites), after the scales
+   // Widescreen HUD: 2D pieces clearly on one side move to that edge (AuroraSetHudAnchoring).
+   bool hudAnchoring = false;
++  // A window of the HUD open at one side (AuroraSetHudWindowSide): -1 left, 1 right, 0 none.
++  int hudWindowSide = 0;
++  // Letterbox bars left out (AuroraSetNoLetterbox).
++  bool noLetterbox = false;
+   u32 dispCopyCount = 0;           // display copies so far: frame boundaries for the HUD's bookkeeping
+   bool scissorChanged = false;     // the game set a scissor since the last draw's widescreen scales
+   bool hudScissorAdjusted = false; // the render scissor follows a 2D draw kept at its 4:3 shape

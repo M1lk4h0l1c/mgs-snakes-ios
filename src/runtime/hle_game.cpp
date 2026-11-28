@@ -6,11 +6,17 @@
 // HUD anchoring, cheats) are found again here one by one; Red Two's hle_game.cpp shows what each
 // needed there.
 #include "runtime.h"
+#include "achievements.h"
+#include "cheat_list.h"
+#include "discord.h"
+#include "gyro.h"
 #include "settings.h"
 #include "table.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 namespace rt {
 
@@ -46,7 +52,139 @@ void hle_OSLink(Ctx& c) {
     orig(c);
 }
 
-bool cinematicSkip() { return false; }  // not wired up yet
+std::string stageName(const char* sym);
+
+// --- Skip intro logos (the setting) -----------------------------------------------------------
+// From power-on the game shows its logos for ~13 s (Konami, Konami Computer Entertainment Japan,
+// Silicon Knights, Dolby Pro Logic II; in the title stage n_title, after the boot stage init),
+// then checks the memory card (it may ask the player something: a card to format), then plays the
+// intro (stage demo50a, ~4 min) and only then shows the title screen. Start does nothing during
+// the logos; the intro the game skips by itself on Start (to the title).
+// With the setting on, the player sees none of it: from power-on to the title screen nothing is
+// drawn (gx_bridge.cpp: black frames) and the sound is silent. The logos run flat out - retraces
+// at kSkipHz, the sound clock and disc reads as fast (Red Two's cinematic skip) - until the game
+// first sends the memory card a command (its check: never during the logos). The check runs at
+// normal speed: if the intro has not begun loading kCardAskRetraces later, the game is asking the
+// player something (a card to format) and the picture and sound come back for it. Once the intro
+// has loaded it runs flat out again with Start pressed for the player until the game leaves it,
+// and the picture comes back when the title stage has loaded. Measured with the player's card:
+// the card check at 19.2 s of the game's time from power-on (~1,150 retraces), the intro's load
+// begun ~0.3 s after it.
+constexpr int kSkipHz = 600;
+constexpr u32 kLogoRetracesMax = 3000;  // (a safety net: 50 s of the game's time)
+constexpr u32 kCardAskRetraces = 90;    // 1.5 s at normal speed
+constexpr u32 kTitleRetracesMax = 600;  // the title's load: shown after 10 s whatever happens
+constexpr int kIntroPressesMax = 20;    // Start pressed every 30 retraces, 20 times at most
+enum class BootSkip { Unset, Logos, CardCheck, Intro, Title, Done };
+BootSkip s_boot = BootSkip::Unset;
+bool s_hide = false;  // nothing drawn (the boot is being skipped)
+bool s_fast = false;  // retraces, sound and disc at kSkipHz
+bool s_mute = false;
+bool cinematicSkip() { return s_hide; }
+
+// Applies s_fast and s_mute (after a change).
+void bootApply() {
+    const double speed = s_fast ? kSkipHz * 1001.0 / 60000.0 : 1.0;
+    viSetRate(s_fast ? kSkipHz : settings::appliedFps(settings::get().fps));
+    setAudioSpeed(speed, s_mute);
+    setDvdBoost(speed);
+}
+
+void bootShow(const char* why) {
+    input::holdStartForGame(false);
+    s_hide = s_fast = s_mute = false;
+    bootApply();
+    s_boot = BootSkip::Done;
+    logf("skip", "%s", why);
+}
+
+void bootSkipTick() {
+    static u32 since = 0, startCard = 0;
+    static int presses = 0;
+    static bool asked = false;
+    if (s_boot == BootSkip::Done) return;
+    const u32 now = viRetraceCount();
+    if (s_boot == BootSkip::Unset) {
+        if (!settings::get().skipLogos) {
+            s_boot = BootSkip::Done;
+            return;
+        }
+        s_boot = BootSkip::Logos;
+        since = now;
+        startCard = cardCommandCount();
+        s_hide = s_fast = s_mute = true;
+        bootApply();
+        logf("skip", "skipping the logos and the intro (Skip intro logos)");
+        return;
+    }
+    const std::string a = stageName("StageSlotA"), b = stageName("StageSlotB");
+    const bool boot = a.empty() || a == "init" || a == "n_title";
+    const u32 n = now - since;
+    switch (s_boot) {
+    case BootSkip::Logos:
+        if (cardCommandCount() != startCard) {
+            logf("skip", "logos skipped: the memory card check after %u retraces (%.1f s of the game's time)", n,
+                 n * 1001.0 / 60000.0);
+            s_fast = false;
+            bootApply();
+            s_boot = BootSkip::CardCheck;
+            since = now;
+        } else if (!boot && a != "demo50a") {
+            bootShow(("stage " + a + " before the intro: nothing to skip").c_str());
+        } else if (n > kLogoRetracesMax) {
+            bootShow("the logos did not end in time: left to play");
+        } else if (a == "demo50a") {
+            s_boot = BootSkip::CardCheck;  // (the intro came first: taken at the next retrace)
+            since = now;
+        }
+        return;
+    case BootSkip::CardCheck:
+        // (the check may wait for the player for any time; the intro follows it)
+        if (a == "demo50a") {
+            s_boot = BootSkip::Intro;
+            since = now;
+            presses = 0;
+            s_hide = s_fast = s_mute = true;
+            bootApply();
+        } else if (!boot) {
+            bootShow(("stage " + a + " before the intro: nothing to skip").c_str());
+        } else if (!asked && n > kCardAskRetraces) {
+            asked = true;
+            s_hide = s_mute = false;
+            bootApply();
+            logf("skip", "the memory card check is asking something: shown");
+        }
+        return;
+    case BootSkip::Intro: {
+        if (a != "demo50a") {
+            input::holdStartForGame(false);
+            logf("skip", "intro skipped (Start pressed %d time%s): stage %s", presses, presses == 1 ? "" : "s",
+                 a.c_str());
+            s_fast = s_mute = false;  // (the title's music may begin while it loads)
+            bootApply();
+            s_boot = BootSkip::Title;
+            since = now;
+            return;
+        }
+        if (b != "demo50a") return;  // (loading: Start waits until it has loaded)
+        const u32 t = n % 30;
+        if (t == 0) {
+            if (presses == kIntroPressesMax) {
+                bootShow("the intro did not take Start: left to play");
+                return;
+            }
+            presses++;
+        }
+        input::holdStartForGame(t < 8);
+        return;
+    }
+    case BootSkip::Title:
+        if (a == b) bootShow(("title screen shown: stage " + a).c_str());
+        else if (n > kTitleRetracesMax) bootShow("the title took long to load: shown");
+        return;
+    default: return;
+    }
+}
 
 // The area the game has loaded: two stage records in the module's bss (StageSlotA / StageSlotB in
 // symbols.txt; the module's data points at them from 0x7F493638) hold its name at +0x30 -
@@ -95,20 +233,444 @@ std::string gameStateText() {
     return areaText() + b;
 }
 
-// Every retrace (hw.cpp onVi): a [state] line whenever the area changes.
+// The current stage is one the player plays (area*): the MGS2 button layout's play buttons
+// (input.cpp), the codec on View (menu.cpp)
+bool s_inPlay = false;
+bool gameInPlay() { return s_inPlay; }
+bool s_inScene = false;  // a cutscene or event stage (demo*): the torture cheat works there too
+bool s_inTitle = false;  // the title stage (n_*: the title screen and its menus)
+bool gameInTitle() { return s_inTitle; }
+
+// The codec: XfbToTexture snapshots the frame on screen as it opens (its background), and it is
+// on screen until a frame draws the 3D scene again (it is all 2D; 30 retraces' grace for the
+// frames before its first). The MGS2 layout's Menu closes it (input.cpp).
+bool s_codec = false;
+u32 s_codecAt = 0;
+bool codecOpen() {
+    if (s_codec && (!s_inPlay || (viRetraceCount() - s_codecAt > 30 && gfx::frameHadWorld()))) {
+        s_codec = false;
+        logf("state", "codec closed");
+    }
+    return s_codec;
+}
+
+// --- cheats -----------------------------------------------------------------------------------
+// The game keeps Snake's state in one status record (the area's name at +0x30 - StageSlotA - and
+// what the LIFE bar and the O2 gauge show: life +0x11E with its most at +0x120, O2 +0x122 with its
+// most at +0x124), and the module's bss points at its arrays per weapon (ammo, and the most each can
+// hold; -1: a weapon Snake does not have) and per item. The cheats write the game's own maximums
+// back every retrace in play: a hit or a breath underwater takes some, the next retrace fills it
+// again. Life is only filled while Snake is alive (0 is the game's death: left alone). Damage is
+// taken from Snake's actor (SnakeActorPtr: life +0x5B2, the record shows a copy), so that is filled
+// too; so is its grip time (+0x158, counting down while he hangs) and the magazine in hand.
+// Dolphin's code list for this game (GGSEA4.ini) names the same places. The stealth suit and the
+// bandana (the game's rewards for finishing it) are items 8 and 32: given while the cheat is on.
+// Pass the torture (pass_torture): Ocelot's torture (stage area16a, in play) drains Snake's life and
+// he dies when it runs out; he passes a round by holding out until it ends. The life it drains is a
+// field of the torture's own object (hle_TortureUpdate below): the record and the actor only show
+// copies of it there. Here the cheat also keeps the record's life full in cutscene stages.
+constexpr u32 kLife = 0x11E, kLifeMax = 0x120, kO2 = 0x122, kO2Max = 0x124, kAmmoInRecord = 0x2D4;
+constexpr u32 kActorLife = 0x5B2, kActorGrip = 0x158;
+constexpr int kWeapons = 22;  // weapon slots: M9 1, SOCOM 3, ... FAMAS 18, PSG1-T 19, book 21
+constexpr int kItemStealth = 8, kItemBandana = 32;
+// More of the record (Dolphin's code list names them): the grip level (s16), a radar field (s16:
+// 0 at each area's start, 2 from the user's hangar save; 0x7F17176C stores 1 there), and the
+// figures the end-of-game rank counts
+constexpr u32 kGripLevel = 0x154, kRadarBack = 0x13E, kGameTime = 0x160 /* u32 */, kSaves = 0x15E,
+              kContinues = 0x158, kKills = 0x16C, kRationsUsed = 0x15B8;
+
+inline s16 rd16s(u32 a) { return s16(rd16(a)); }
+
+// The status record (StageSlotTable's first pointer; that table is in paged module data), found from
+// the bss pointer to its weapon array: 0 while the game has none in MEM1.
+u32 statusRecord() {
+    static const u32 ammoPtr = gameSym("WeaponAmmoPtr");
+    const u32 ammo = ammoPtr ? rd32(ammoPtr) : 0;
+    return isMem1(ammo) && ammo >= 0x80000000u + kAmmoInRecord ? ammo - kAmmoInRecord : 0;
+}
+
+void cheatsTick() {
+    const settings::Settings& s = settings::get();
+    const bool sceneLife = s.passTorture && s_inScene;  // (outside play: only the torture cheat's life)
+    const bool any = s.invincible || s.passTorture || s.infiniteAmmo || s.infiniteO2 || s.infiniteGrip || s.noReload ||
+                     s.stealthSuit || s.bandana || s.cheatItems || s.cheatWeapons || s.palKey >= 0 || s.maxGrip ||
+                     s.radarAlert || s.rankLowTime || s.rankNoSaves || s.rankNoContinues || s.rank999Kills ||
+                     s.rankNoRations;
+    if (!(s_inPlay || sceneLife) || !any) return;
+    static const u32 ammoPtr = gameSym("WeaponAmmoPtr"), ammoMaxPtr = gameSym("WeaponAmmoMaxPtr");
+    if (!ammoPtr || !ammoMaxPtr) return;
+    const u32 ammo = rd32(ammoPtr), ammoMax = rd32(ammoMaxPtr);
+    // (only while the record is where the game keeps it: MEM1, the bss)
+    if (!isMem1(ammo) || !isMem1(ammoMax) || ammo < 0x80000000u + kAmmoInRecord) return;
+    const u32 rec = ammo - kAmmoInRecord;
+    // R2_GIVE_WEAPON=<slot> (tests, with a cheat on): Snake has that weapon (3: the SOCOM) - the
+    // weapon window with something in it
+    if (static const char* give = getenv("R2_GIVE_WEAPON"); give && *give) {
+        const int w = atoi(give);
+        if (w >= 0 && w < kWeapons && rd16s(ammo + 2 * w) < 0) {
+            const s16 most = rd16s(ammoMax + 2 * w);
+            wr16(ammo + 2 * w, u16(most > 0 ? most : 12));
+            logf("cheat", "test: weapon %d given (%d rounds, most %d)", w, rd16s(ammo + 2 * w), most);
+        }
+    }
+    static bool told = false;
+    if (!told) {
+        told = true;
+        logf("cheat", "status record %08X: life %d/%d, O2 %d/%d", rec, rd16s(rec + kLife), rd16s(rec + kLifeMax),
+             rd16s(rec + kO2), rd16s(rec + kO2Max));
+    }
+    static const u32 actorPtr = gameSym("SnakeActorPtr");
+    const u32 actor = actorPtr ? rd32(actorPtr) : 0;
+    const bool actorOk = isMem1(actor) && isMem1(actor + 0x600);
+    // R2_CHEAT_LOG=1: life (record, actor), O2, grip and the magazine whenever one changes, before
+    // the cheats write (what the game did since the last retrace)
+    if (static const bool log = envFlag("R2_CHEAT_LOG"); log) {
+        static s16 last[5] = {};
+        static const u32 rounds = gameSym("MagazineRounds");
+        const s16 now[5] = {rd16s(rec + kLife), actorOk ? rd16s(actor + kActorLife) : s16(-999), rd16s(rec + kO2),
+                            actorOk ? rd16s(actor + kActorGrip) : s16(-999), rounds ? rd16s(rounds) : s16(-999)};
+        if (memcmp(now, last, sizeof now)) {
+            memcpy(last, now, sizeof now);
+            logf("cheat", "life %d (actor %d) of %d, O2 %d, grip %d, magazine %d", now[0], now[1], rd16s(rec + kLifeMax),
+                 now[2], now[3], now[4]);
+        }
+    }
+    if (s.invincible || s.passTorture) {
+        const s16 life = rd16s(rec + kLife), most = rd16s(rec + kLifeMax);
+        if (life > 0 && most > 0 && life < most) {
+            wr16(rec + kLife, u16(most));
+            if (!s_inPlay) {  // (the torture cheat in a cutscene or event stage: once a stage)
+                static std::string told;
+                const std::string stage = stageName("StageSlotA");
+                if (stage != told) {
+                    told = stage;
+                    logf("cheat", "pass the torture: Snake's life filled in stage %s (%d of %d)", stage.c_str(), life, most);
+                }
+            }
+        }
+        // (the actor only in play: in a cutscene stage the pointer may still name a removed actor)
+        if (s_inPlay && actorOk && most > 0) {
+            const s16 a = rd16s(actor + kActorLife);
+            if (a > 0 && a < most) wr16(actor + kActorLife, u16(most));
+        }
+    }
+    if (!s_inPlay) return;  // (the rest only in play)
+    if (s.infiniteO2) {
+        const s16 o2 = rd16s(rec + kO2), most = rd16s(rec + kO2Max);
+        if (o2 >= 0 && most > 0 && o2 < most) wr16(rec + kO2, u16(most));
+    }
+    if (s.infiniteAmmo)
+        for (int w = 0; w < kWeapons; w++) {
+            const s16 have = rd16s(ammo + 2 * w), most = rd16s(ammoMax + 2 * w);
+            if (have >= 0 && most >= 2 && have < most) wr16(ammo + 2 * w, u16(most));
+        }
+    // Grip: the time left while hanging counts down from the grip level's (1800, 3600 or 5400
+    // retraces); it is held where it was when it starts to fall.
+    if (s.infiniteGrip && actorOk) {
+        static u32 lastActor = 0;
+        static s16 held = 0;
+        const s16 g = rd16s(actor + kActorGrip);
+        if (actor != lastActor || g <= 0 || g > 5400) held = 0;
+        lastActor = actor;
+        if (g > 0 && g <= 5400) {
+            if (held > g) wr16(actor + kActorGrip, u16(held));
+            else held = g;
+        }
+    }
+    if (s.noReload) {
+        static const u32 size = gameSym("MagazineSize"), rounds = gameSym("MagazineRounds");
+        const s16 n = size ? rd16s(size) : 0, left = rounds ? rd16s(rounds) : 0;
+        if (n > 0 && n <= 200 && left >= 0 && left < n) wr16(rounds, u16(n));
+    }
+    static const u32 itemsPtr = gameSym("ItemCountPtr");
+    const u32 items = itemsPtr ? rd32(itemsPtr) : 0;
+    if (isMem1(items) && items == rec + 0x364) {  // (the item array right after the weapons')
+        if (s.stealthSuit && rd16s(items + 2 * kItemStealth) < 1) wr16(items + 2 * kItemStealth, 1);
+        if (s.bandana && rd16s(items + 2 * kItemBandana) < 1) wr16(items + 2 * kItemBandana, 1);
+        // Dolphin's codes (cheat_list.h): items kept at least at their count, the PAL key's form held
+        for (size_t i = 0; i < std::size(cheats::kItems); i++)
+            if (s.cheatItems >> i & 1) {
+                const auto& g = cheats::kItems[i];
+                if (rd16s(items + 2 * g.slot) < g.amount) wr16(items + 2 * g.slot, u16(g.amount));
+            }
+        if (s.palKey >= 0 && s.palKey <= 3 && rd16s(items + 2 * cheats::kItemPalKey) != s.palKey)
+            wr16(items + 2 * cheats::kItemPalKey, u16(s.palKey));
+    }
+    // weapons given, their ammo kept at the most the game allows (the codes' own numbers where it has none)
+    for (size_t i = 0; i < std::size(cheats::kWeapons); i++)
+        if (s.cheatWeapons >> i & 1) {
+            const auto& g = cheats::kWeapons[i];
+            const s16 most = rd16s(ammoMax + 2 * g.slot), want = most > 1 ? most : s16(g.amount);
+            if (rd16s(ammo + 2 * g.slot) < want) wr16(ammo + 2 * g.slot, u16(want));
+        }
+    // The grip level (the pull-ups, up to 300) and the radar: Dolphin's "keep radar in alert mode"
+    // changes 0x7F17176C's store of 1 at the record + 0x13E to 0 (an instruction: recompiled here) -
+    // here a 1 there goes back to 0 at the next retrace. Not seen in an alert yet.
+    if (s.maxGrip && rd16s(rec + kGripLevel) < 300) wr16(rec + kGripLevel, 300);
+    if (s.radarAlert && rd16(rec + kRadarBack) == 1) wr16(rec + kRadarBack, 0);
+    // the end-of-game rank's figures (the codes' values): total time 160 retraces, saves 0,
+    // continues 0, kills 999, rations used 0
+    if (s.rankLowTime && rd32(rec + kGameTime) != 160) wr32(rec + kGameTime, 160);
+    if (s.rankNoSaves && rd16(rec + kSaves) != 0) wr16(rec + kSaves, 0);
+    if (s.rankNoContinues && rd16(rec + kContinues) != 0) wr16(rec + kContinues, 0);
+    if (s.rank999Kills && rd16(rec + kKills) != 999) wr16(rec + kKills, 999);
+    if (s.rankNoRations && rd16(rec + kRationsUsed) != 0) wr16(rec + kRationsUsed, 0);
+}
+
+// --- Ocelot's torture ----------------------------------------------------------------------------
+// TortureUpdate (7F0A41E4; r3 the torture's object, every frame of it) copies the object's life
+// (+0x5F2) into the status record's life (7F0A43C4), and the LIFE gauge and Snake's actor copy that:
+// the cheats' writes to the record and the actor were undone every frame and the counter ran down
+// to the end (the user's state, 2026-11-27: 100 -> 92 -> ... -> -45 with pass_torture on). With the
+// cheat on, the field is filled before and after each update while Snake is alive: verified on the
+// user's state with that field held full from outside - the rounds end ("Oh, we're not finished
+// yet", then "You're a strong man ... that's enough for now") with no button pressed.
+constexpr u32 kTortureLife = 0x5F2;
+void hle_TortureUpdate(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("TortureUpdate"));
+    if (!orig) fatal("hle_TortureUpdate: TortureUpdate is not hooked at its symbols.txt address");
+    const u32 obj = c.r[3];
+    const bool on = settings::get().passTorture && isMem1(obj) && isMem1(obj + kTortureLife + 2);
+    const u32 rec = on ? statusRecord() : 0;
+    const s16 most = rec ? rd16s(rec + kLifeMax) : 0;
+    const auto fill = [&] {
+        const s16 life = rd16s(obj + kTortureLife);
+        if (life > 0 && life < most) wr16(obj + kTortureLife, u16(most));
+    };
+    static u32 s_logged = 0;
+    if (most > 0 && obj != s_logged) {
+        s_logged = obj;
+        logf("cheat", "pass the torture: the torture's life (object %08X) kept at %d", obj, most);
+    }
+    if (most > 0) fill();
+    orig(c);
+    if (most > 0) fill();
+}
+
+// --- Psycho Mantis reads the memory card ---------------------------------------------------------
+// As his fight begins, his actor (0x710 bytes) has the game scan both memory card slots (7F31C3B4
+// starts it: 7F31C158 probes and mounts, 7F31C0A8 counts this game's files, 7F31BFB4 the files of
+// four other games - Super Smash Bros. Melee, Super Mario Sunshine, The Wind Waker and Eternal
+// Darkness, game codes GAL / GMS / GZL / GED in any region, table 7F489CF0). The results land at the
+// actor + 0x6F8: [0] a card is there, [1] saves of this game, [2] how many files, [3..6] the four
+// games' file counts. MantisReadCard (7F04E08C; r3 his actor, r4 0 at its first call) is what he
+// says about them: no card is a line of its own, and each game found is another; then the saves
+// the game has counted (the record + 0x15E, the rank's figure): more than 8 is another line than 8
+// or fewer. Settings mantis_card / mantis_saves (GAME > GAMEPLAY): the scan's results as chosen,
+// written before his first read; the save count as chosen only while his reading runs (the rank
+// keeps the real one).
+static const char* const kMantisGames[] = {"Super Smash Bros. Melee", "Super Mario Sunshine", "The Wind Waker",
+                                           "Eternal Darkness"};
+void hle_MantisReadCard(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("MantisReadCard"));
+    if (!orig) fatal("hle_MantisReadCard: MantisReadCard is not hooked at its symbols.txt address");
+    const settings::Settings& s = settings::get();
+    const u32 res = c.r[3] + 0x6F8;
+    // (the actor starts this only once the scan has finished, 7F04D610: these writes are the last)
+    static u32 s_logged = 0;  // the actor last logged: one set of lines per fight
+    const bool log = c.r[4] == 0 && c.r[3] != s_logged;
+    if (c.r[4] == 0 && isMem1(c.r[3]) && isMem1(res + 7)) {
+        if (log) logf("game", "Psycho Mantis reads the memory card: %s; saves of this game %u (%u files); Melee %u, Sunshine %u, "
+                     "Wind Waker %u, Eternal Darkness %u files",
+             rd8(res) ? "a card" : "no card", rd8(res + 1), rd8(res + 2), rd8(res + 3), rd8(res + 4), rd8(res + 5),
+             rd8(res + 6));
+        if (s.mantisCard == settings::kMantisCardCount - 2) {
+            wr8(res, 0);
+            if (log) logf("game", "  as set: no memory card");
+        } else if (s.mantisCard >= 0) {
+            wr8(res, 1);
+            for (int g = 0; g < 4; g++) wr8(res + 3 + g, s.mantisCard == 4 || s.mantisCard == g ? 1 : 0);
+            if (log) logf("game", "  as set: a save of %s", s.mantisCard == 4 ? "all four" : kMantisGames[s.mantisCard]);
+        }
+    }
+    const u32 rec = s.mantisSaves >= 0 ? statusRecord() : 0;
+    const u32 real = rec ? rd16(rec + kSaves) : 0;
+    if (rec) {
+        const u32 shown = s.mantisSaves ? 20 : 3;
+        if (log) logf("game", "  saves he counts: %u as set (the game's own %u)", shown, real);
+        wr16(rec + kSaves, shown);
+    }
+    if (log) s_logged = c.r[3];
+    orig(c);
+    if (rec) wr16(rec + kSaves, real);
+}
+
+// Every retrace (hw.cpp onVi): the cheats, and a [state] line whenever the area changes.
 void gameStateTick() {
     static std::string last;
     static u32 n = 0;
+    bootSkipTick();
+    cheatsTick();
+    {  // gyro aiming and Invert Y: in first-person view only (firstPersonAim, below)
+        static bool was = false;
+        static int lines = 0;
+        const bool fp = firstPersonAim();
+        gyro::setFlight(fp);
+        if (fp != was && lines < 60) {
+            lines++;
+            logf("state", "first-person view %s%s", fp ? "on" : "off", lines == 60 ? " (no more of these lines)" : "");
+        }
+        was = fp;
+    }
     if (++n % 15) return;  // (four times a second is enough)
+    codecOpen();  // (its "codec closed" line)
+    // Widescreen HUD at the screen edges (the setting): in play and in cutscenes. Aurora moves 2D
+    // pieces that sit clearly at one side of the 4:3 frame (the life bar, the radar; the intro's
+    // scanner: its scale and readouts, its frame bars stretched to join them) out to that edge of
+    // the wide one; title screens and menus keep their 4:3 layout, and so do all-2D screens such
+    // as the codec (menu.cpp hudFrameEnd).
+    {
+        const std::string a = stageName("StageSlotA"), b = stageName("StageSlotB");
+        const std::string& cur = a.empty() ? b : a;
+        const char* kind = stageKind(cur);
+        s_inPlay = !strcmp(kind, "in play");
+        s_inScene = !strcmp(kind, "cutscene");
+        s_inTitle = !strcmp(kind, "title and menus");
+        gfx::setHudAnchoring(settings::get().hudEdges && (s_inPlay || !strcmp(kind, "cutscene")));
+        // Discord Rich Presence: the area in play (RetroAchievements' name for stages the port has
+        // none for), the codec, cutscenes, the title
+        using discord::Phase;
+        const Phase phase = s_inPlay ? Phase::Play : s_inScene ? Phase::Cutscene : s_inTitle ? Phase::Title : Phase::Booting;
+        const bool known = *discord::areaName(cur);
+        discord::gameUpdate(phase, cur, s_inPlay && codecOpen(), s_inPlay && !known ? ra::richPresenceArea() : std::string());
+    }
     const std::string now = areaText();
     if (now == last) return;
     last = now;
     logf("state", "%s", now.c_str());
 }
 
-// The camera aspect for widescreen: the game's cameras are not identified yet (Aurora widens
-// the 3D view on its own; the game still culls for 4:3).
-void setGameAspect(double) {}
+// --- widescreen: the game's own views at the display aspect --------------------------------
+// The aspect the frame is rendered at (menu.cpp sets it every frame: the setting's or the
+// window's, 4:3 for the original).
+double s_gameAspect = 4.0 / 3.0;
+void setGameAspect(double aspect) { s_gameAspect = aspect > 0.5 ? aspect : 4.0 / 3.0; }
+
+// MakeProjection(out matrix r3, zoom f1, horizontal scale f2, vertical scale f3, center offset
+// f4 / f5, depth range f6 / f7 and f8 / one on the stack) builds a view's projection as a
+// uniform zoom times the projection proper. Every 3D view the game sets up comes through it
+// (ViewSetup at stage load; the dock: m00 2.0, m11 2.667), always at exactly 4:3: the
+// horizontal scale is 0.75 of the vertical one. Aurora widened those on the GPU, but the game
+// still culled for 4:3 - objects at the sides of a wide picture could go missing.
+// In widescreen the horizontal scale (and its center offset) shrinks by 4:3 over the display
+// aspect: the game projects and culls for the wide view itself, and Aurora is told this aspect
+// is already widened (noteWidenedAspect) so it shows the projection as it is.
+void hle_MakeProjection(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("MakeProjection"));
+    if (!orig) fatal("hle_MakeProjection: MakeProjection is not hooked at its symbols.txt address");
+    const double a = s_gameAspect;
+    const double sx = c.f[2], sy = c.f[3];
+    if (a > 4.0 / 3.0 + 0.01 && sx > 0.0 && sy > 0.0 && std::fabs(sx / sy - 0.75) < 0.005) {
+        const double k = (4.0 / 3.0) / a;
+        c.f[2] = sx * k;
+        c.f[4] *= k;
+        gfx::noteWidenedAspect(float(a));
+        static int logged = 0;
+        if (logged++ < 6)
+            logf("wide", "view projection for %.4f (from %08X): horizontal scale %.4f -> %.4f", a, c.lr, sx, c.f[2]);
+    }
+    orig(c);
+}
+
+// XfbToTexture 0x8004CB44 (xfb r3, texture r4): the game's snapshot of the frame on screen, made
+// as a codec call opens - the codec draws it behind itself, tinted and darkened (the scene the call
+// came in on, faint). It converts the XFB in main memory (YUYV) to an RGB565 texture on the CPU, but
+// display copies here stay on the GPU and never reach main memory: it converted zeros, which come
+// out solid green ((0, 135, 0), RGB565 0x0420), and the codec's background was green, not near
+// black. The EFB still holds the frame just shown (the game's display copies do not clear it), so
+// it is copied into that texture on the GPU instead, as an EFB copy the game made.
+void hle_XfbToTexture(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("XfbToTexture"));
+    if (!orig) fatal("hle_XfbToTexture: XfbToTexture is not hooked at its symbols.txt address");
+    const u32 rmode = rd32(gameSym("XfbRenderModePtr"));
+    const u32 w = rmode ? rd16(rmode + 4) : 0, h = rmode ? rd16(rmode + 6) : 0;
+    const bool black = rd32(gameSym("XfbToTextureBlack")) != 0;  // (it fills the texture black: as it is)
+    if (black || !w || !h || w > 1024 || h > 1024 || !gfx::snapshotFrameToTexture(c.r[4], w, h)) orig(c);
+    if (s_inPlay) {
+        if (!s_codec) logf("state", "codec open");
+        s_codec = true;
+        s_codecAt = viRetraceCount();
+    }
+}
+
+// DVDChangeDiskAsync(command block r3, disc ID r4, callback r5): the SDK's disc change. The game
+// asks for disc 2 this way near the middle of the story (and for disc 1 when a save from it is
+// loaded on disc 2); the ID's byte 6 is the disc number it wants. The drive model (hw.cpp) then
+// changes the disc by itself: the player never swaps anything.
+void hle_DVDChangeDiskAsync(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("DVDChangeDiskAsync"));
+    if (!orig) fatal("hle_DVDChangeDiskAsync: DVDChangeDiskAsync is not hooked at its symbols.txt address");
+    const u32 id = c.r[4];
+    if (id) diWantDisc(int(rd8(id + 6)));  // (before the request: its first command stops the motor)
+    orig(c);
+}
+
+// --- the crawl view's dark ring -----------------------------------------------------------------
+// When Snake crawls into a duct or a gap under a wall, the view goes to first person and the game
+// darkens the screen toward its edges: its 2D overlay pass (OverlayDraw, 0x7F2E43A4, a draw
+// callback registered at boot and called every frame; it also draws the radar's box and the
+// first-person tint and head shadow) then draws a ring of 2 x 32 black quads around the middle of
+// the screen with a white 8x8 texture, alpha 160 at the inner edge and 255 at the outer one,
+// orthographic in the game's 1/16 pixel units - a soft gradient at 4:3. In widescreen Aurora took
+// each quad for a HUD piece of its own: those out at the sides went to the screen's edges and the
+// rest stayed, and the ring fell apart into hard black shards with gaps (the user's recording,
+// 2026-11-26: "the black circle doesn't look right"). The pass is bracketed for the bridge
+// (gx_bridge.cpp ringKind): the ring's quads go to Aurora as one full-screen layer (screen space:
+// stretched to the width as a whole, as the game sizes it to the 4:3 screen), or are dropped with
+// the setting crawl_shade off; the rest of the pass is drawn as before.
+static void gatherBp(u32 v) {
+    wr8(0xCC008000, 0x61);
+    wr32(0xCC008000, v);
+}
+void hle_OverlayDraw(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("OverlayDraw"));
+    if (!orig) fatal("hle_OverlayDraw: OverlayDraw is not hooked at its symbols.txt address");
+    const bool shown = settings::get().crawlShade;
+    static int logged = -1;
+    if (logged != int(shown)) {
+        logged = int(shown);
+        logf("wide", "crawl view's shade ring %s", shown ? "drawn as one layer" : "left out (setting crawl_shade)");
+    }
+    gatherBp(shown ? 0x7E5C5221 : 0x7E5C5231);
+    orig(c);
+    gatherBp(shown ? 0x7E5C5220 : 0x7E5C5230);
+}
+
+// --- first-person view: Invert Y and gyro aiming -----------------------------------------------
+// FirstPersonFlag (bss) is 1 while the view is Snake's own: Z / RB held, and the crawl view (found
+// by memory diffs in the holding cells). The look is the stick: up looks up, right turns right,
+// pitch and yaw at FirstPersonPitch / FirstPersonYaw. The crawl view is left out - there the stick
+// crawls ahead and turns - by its dark ring: the bridge notes the retrace the ring's bracket last held
+// draws (gfx::shadeRingSeenAt; also with the ring left out).
+// The pause screen (Start in play): HudWindowFlags has 0x40000 while it is up (0x0004003F; 0x800 in
+// play, 0x0100180F with the codec - the cell and the Tower B roof, 2026-11-28). The first-person flag
+// stays set behind it.
+bool gamePaused() {
+    static const u32 flags = gameSym("HudWindowFlags");
+    return s_inPlay && flags && (rd32(flags) & 0x40000);
+}
+
+bool firstPersonAim() {
+    static const u32 flag = gameSym("FirstPersonFlag");
+    if (!s_inPlay || !flag || codecOpen()) return false;
+    if (const u32 ring = gfx::shadeRingSeenAt(); ring && viRetraceCount() - ring < 10) return false;
+    return rd32(flag) == 1;
+}
+
+// --- the item and weapon windows -----------------------------------------------------------------
+// HudWindowFlags (bss): 0x800 while the usual HUD is up (the equipped item's and weapon's boxes),
+// 0x200 while the item window is open, 0x100 the weapon window (0x800 then clear); 0x1000 with them
+// while the window is still opening (from the press, ~20 retraces; a quick tap ends there), when
+// the usual HUD is still drawn. Found by memory diffs in the Tank Hangar. Not the triggers
+// themselves: in first-person view L / R lean, with no window open (the HUD went to the other side
+// and the far box into the middle).
+int hudWindowSide(bool* opening) {
+    static const u32 flags = gameSym("HudWindowFlags");
+    const u32 f = s_inPlay && flags ? rd32(flags) : 0x800;
+    const int side = (f & 0x800) ? 0 : (f & 0x200) ? -1 : (f & 0x100) ? 1 : 0;
+    if (opening) *opening = side != 0 && (f & 0x1000) != 0;
+    return side;
+}
 
 // Rogue Leader's passcode unlocks have no counterpart here: the menu lists none (state -1).
 namespace unlocks {
