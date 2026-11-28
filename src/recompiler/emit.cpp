@@ -1,9 +1,27 @@
 // C++ emitter: one C++ function per guest entry point.
+//
+// Register caching: each function keeps the guest's GPRs and FPRs in locals (rN; fN and pN, a
+// paired single's two lanes) instead of the Ctx (c.r[N], c.f[N], c.ps1[N]). The Ctx is memory: with -fno-strict-aliasing every guest store (and every helper
+// call) made the compiler reload the registers it used, and every result was stored there.
+// The Ctx's copy is brought up to date ("flush": the registers the function writes) wherever
+// code outside the function can read it, and the locals reread ("reload") wherever it can have
+// changed: calls and dispatch (callees, HLE), safepoints (interrupts run handlers and switch
+// threads), idle waits, traps, sc, rfi, lswi/stswi (registers by number), mtmsr (it can take an
+// interrupt) and returns. Between those points nothing reads the Ctx's registers, with one exception:
+// a page fault in the VM region (vm.cpp pageFault, inside any load or store) builds the pager's
+// exception frame below c.r[1] - so r1 is written through to the Ctx at every assignment. The
+// fault saves and restores the whole Ctx around the pager, so the other registers' older values
+// there do no harm. Functions that call a returns-twice function (OSSaveContext: setjmp) keep
+// the Ctx throughout. --no-regcache (CMake R2_REGCACHE=OFF) turns caching off everywhere.
+// The emitters below write "@F@" (flush) and "@R@" (reload) markers; function() expands them.
 #include "emit.h"
 
 #include <algorithm>
+#include <bitset>
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 
 #include "ppc.h"
@@ -39,25 +57,154 @@ std::string eaX(u32 w) {
     return fmt("(c.r[%u] + c.r[%u])", rA(w), rB(w));
 }
 
+// psq_l / psq_st: the register's lanes passed as values (psqLoadV / psqStoreV), so that they
+// can be locals (register caching); upd: the update form's base register write
+std::string psq(bool st, u32 d, const std::string& ea, u32 W, u32 I, const std::string& upd) {
+    const char* w = W ? "true" : "false";
+    if (st)
+        return fmt("{ u32 ea = %s; psqStoreV(c, %u, ea, %s, c.gqr[%u], c.f[%u], c.ps1[%u]);%s }", ea.c_str(), d, w, I, d, d,
+                   upd.c_str());
+    return fmt("{ u32 ea = %s; double q0_, q1_; psqLoadV(c, %u, ea, %s, c.gqr[%u], q0_, q1_); c.f[%u] = q0_; c.ps1[%u] = q1_;%s }",
+               ea.c_str(), d, w, I, d, d, upd.c_str());
+}
+
 }  // namespace
 
 std::string Emitter::fn(u32 a) const { return fmt("f_%08X", a); }
 
+// A call: the cached registers flushed before it and reloaded after it (see the top).
 std::string Emitter::callTo(u32 t, u32 pc, bool needJb) const {
-    if (!an_.funcs.count(t)) return fmt("dispatch(c, %s);", hex(t).c_str());
-    if (cfg_.saveCtx.count(t) && needJb) return fmt("RT_SAVECTX_CALL(c, %s, jb);", fn(t).c_str());
     (void)pc;
-    return fn(t) + "(c);";
+    if (!an_.funcs.count(t)) return fmt("@F@ dispatch(c, %s); @R@", hex(t).c_str());
+    if (cfg_.saveCtx.count(t) && needJb) return fmt("@F@ RT_SAVECTX_CALL(c, %s, jb); @R@", fn(t).c_str());
+    return "@F@ " + fn(t) + "(c); @R@";
 }
 
 // A function that put one of its own code addresses in LR (Function::lrTargets) and branched
 // away gets back there through the callee's blr; a return goes to that label when LR holds it.
-std::string Emitter::ret(const Function& f) const {
+std::string Emitter::ret(const Function& f, bool flush) const {
     std::string s;
     for (u32 t : f.lrTargets)
         if (std::binary_search(f.insns.begin(), f.insns.end(), t)) s += fmt(" case %s: goto L_%08X;", hex(t).c_str(), t);
-    return s.empty() ? "return;" : "switch (c.lr) {" + s + " } return;";
+    const std::string r = flush ? "@F@ return;" : "return;";
+    return s.empty() ? r : "switch (c.lr) {" + s + " } " + r;
 }
+
+namespace {
+// The registers cached in locals: GPRs (rN), FPRs (fN) and the paired singles' second lanes (pN)
+struct RegClass {
+    const char* ctx;  // the Ctx's array, as the emitters write it ("c.r[")
+    char local;       // the locals' prefix
+    const char* type;
+};
+constexpr RegClass kRegClasses[] = {{"c.r[", 'r', "u32"}, {"c.f[", 'f', "double"}, {"c.ps1[", 'p', "double"}};
+constexpr int kClasses = int(sizeof kRegClasses / sizeof kRegClasses[0]);
+int regClass(char local) {
+    for (int k = 0; k < kClasses; k++)
+        if (kRegClasses[k].local == local) return k;
+    return -1;
+}
+}  // namespace
+
+// Expands a function body's @F@ / @R@ markers with its registers in locals (see the top):
+// c.r[N] becomes rN (c.f[N] fN, c.ps1[N] pN), declared in decl and loaded from the Ctx at the
+// function's entry.
+std::string Emitter::cacheRegisters(const std::string& body, std::string& decl) {
+    std::bitset<32> used[kClasses], written[kClasses];
+    // c.r[N] -> rN, c.f[N] -> fN, c.ps1[N] -> pN
+    std::string b;
+    b.reserve(body.size());
+    for (size_t i = 0; i < body.size();) {
+        bool done = false;
+        if (body[i] == 'c' && i + 2 < body.size() && body[i + 1] == '.')
+            for (int k = 0; k < kClasses && !done; k++) {
+                const size_t len = strlen(kRegClasses[k].ctx);
+                if (body.compare(i, len, kRegClasses[k].ctx) != 0) continue;
+                size_t j = i + len;
+                u32 n = 0;
+                while (j < body.size() && isdigit((unsigned char)(body[j]))) n = n * 10 + u32(body[j++] - '0');
+                if (j > i + len && j < body.size() && body[j] == ']' && n < 32) {
+                    b += fmt("%c%u", kRegClasses[k].local, n);
+                    used[k].set(n);
+                    i = j + 1;
+                    done = true;
+                }
+            }
+        if (!done) b += body[i++];
+    }
+    // assignments ("rN = ", never "rN == "): the registers to flush; r1's written through
+    std::string w;
+    w.reserve(b.size() + b.size() / 16);
+    for (size_t i = 0; i < b.size();) {
+        const int k = regClass(b[i]);
+        const bool start = k >= 0 && (i == 0 || !(isalnum((unsigned char)(b[i - 1])) || b[i - 1] == '_' || b[i - 1] == '.'));
+        if (start && i + 1 < b.size() && isdigit((unsigned char)(b[i + 1]))) {
+            size_t j = i + 1;
+            u32 n = 0;
+            while (j < b.size() && isdigit((unsigned char)(b[j]))) n = n * 10 + u32(b[j++] - '0');
+            if (n < 32 && b.compare(j, 3, " = ") == 0 && (j + 3 >= b.size() || b[j + 3] != '=')) {
+                written[k].set(n);
+                if (k == 0 && n == 1) {
+                    const size_t semi = b.find(';', j);
+                    if (semi != std::string::npos) {
+                        w.append(b, i, semi + 1 - i);
+                        w += " c.r[1] = r1;";
+                        i = semi + 1;
+                        continue;
+                    }
+                }
+            }
+            w.append(b, i, j - i);
+            i = j;
+            continue;
+        }
+        w += b[i++];
+    }
+    std::string flush, reload;
+    decl.clear();
+    for (int k = 0; k < kClasses; k++) {
+        const RegClass& rc = kRegClasses[k];
+        std::string d;
+        for (u32 n = 0; n < 32; n++) {
+            if (written[k][n] && !(k == 0 && n == 1)) flush += fmt("%s%u] = %c%u; ", rc.ctx, n, rc.local, n);
+            if (used[k][n]) {
+                reload += fmt("%c%u = %s%u]; ", rc.local, n, rc.ctx, n);
+                d += fmt("%s%c%u = %s%u]", d.empty() ? "" : ", ", rc.local, n, rc.ctx, n);
+            }
+        }
+        if (!d.empty()) decl += fmt("    %s %s;\n", rc.type, d.c_str());
+    }
+    // markers
+    std::string o;
+    o.reserve(w.size() + w.size() / 4);
+    for (size_t i = 0; i < w.size();) {
+        if (w[i] == '@' && (w.compare(i, 3, "@F@") == 0 || w.compare(i, 3, "@R@") == 0)) {
+            o += w[i + 1] == 'F' ? flush : reload;
+            i += 3;
+            if (i < w.size() && w[i] == ' ') i++;
+            continue;
+        }
+        o += w[i++];
+    }
+    return o;
+}
+
+namespace {
+// The markers left out: the Ctx throughout (--no-regcache, or a function with a jump buffer)
+std::string stripMarkers(const std::string& body) {
+    std::string o;
+    o.reserve(body.size());
+    for (size_t i = 0; i < body.size();) {
+        if (body[i] == '@' && (body.compare(i, 3, "@F@") == 0 || body.compare(i, 3, "@R@") == 0)) {
+            i += 3;
+            if (i < body.size() && body[i] == ' ') i++;
+            continue;
+        }
+        o += body[i++];
+    }
+    return o;
+}
+}  // namespace
 
 // Branch condition for BO/BI (CTR decrement emitted separately).
 static std::string cond(u32 bo, u32 bi) {
@@ -99,16 +246,18 @@ bool Emitter::insn(const Function& f, u32 pc, u32 w, std::string& o, bool& usesJ
         // intra-function goto or tail call into another entry
         const bool intra = f.labels.count(t) && std::binary_search(f.insns.begin(), f.insns.end(), t);
         std::string body;
-        if (intra && t <= pc && cfg_.idleLoops.count(t)) body = fmt("idleWait(c, %s); goto L_%08X;", hex(t).c_str(), t);
-        else if (intra) body = (t <= pc ? fmt("poll(c, %s); ", hex(t).c_str()) : std::string()) + fmt("goto L_%08X;", t);
-        else body = callTo(t, pc, false) + " " + ret(f);
+        if (intra && t <= pc && cfg_.idleLoops.count(t)) body = fmt("@F@ idleWait(c, %s); @R@ goto L_%08X;", hex(t).c_str(), t);
+        else if (intra)  // (a back-edge polls for interrupts: poll() with the registers synced around it)
+            body = (t <= pc ? fmt("if (g_irqPending) [[unlikely]] { @F@ safepoint(c, %s); @R@ } ", hex(t).c_str()) : std::string()) +
+                   fmt("goto L_%08X;", t);
+        else body = callTo(t, pc, false) + " " + ret(f, false);
         if (c == "true") line(body);
         else line("if (" + c + ") { " + body + " }");
     };
 
     switch (op(w)) {
     case 3:  // twi
-        line(fmt("if (%s) trap(c, %s);", trapCond(D, R(A), hex(u32(simm(w)))).c_str(), hex(pc).c_str()));
+        line(fmt("if (%s) { @F@ trap(c, %s); @R@ }", trapCond(D, R(A), hex(u32(simm(w)))).c_str(), hex(pc).c_str()));
         return true;
     case 4:
         return ps(f, pc, w, o);
@@ -155,7 +304,7 @@ bool Emitter::insn(const Function& f, u32 pc, u32 w, std::string& o, bool& usesJ
         return true;
     }
     case 17:
-        line(fmt("sc(c, %s);", hex(pc).c_str()));
+        line(fmt("@F@ sc(c, %s); @R@", hex(pc).c_str()));
         return true;
     case 18: {
         const u32 t = bTarget(w, pc);
@@ -178,7 +327,7 @@ bool Emitter::insn(const Function& f, u32 pc, u32 w, std::string& o, bool& usesJ
             if (!(bo & 4)) line("c.ctr--;");
             const std::string cnd = cond(bo, bi);
             if (LK(w)) {
-                line(fmt("{ u32 t = c.lr; c.lr = %s; if (%s) dispatch(c, t); }", hex(pc + 4).c_str(), cnd.c_str()));
+                line(fmt("{ u32 t = c.lr; c.lr = %s; if (%s) { @F@ dispatch(c, t); @R@ } }", hex(pc + 4).c_str(), cnd.c_str()));
                 return true;
             }
             if (cnd == "true") line(ret(f));
@@ -190,8 +339,8 @@ bool Emitter::insn(const Function& f, u32 pc, u32 w, std::string& o, bool& usesJ
             const std::string cnd = cond(bo | 4, bi);
             if (LK(w)) {
                 line(fmt("c.lr = %s;", hex(pc + 4).c_str()));
-                if (cnd == "true") line("dispatch(c, c.ctr);");
-                else line("if (" + cnd + ") dispatch(c, c.ctr);");
+                if (cnd == "true") line("@F@ dispatch(c, c.ctr); @R@");
+                else line("if (" + cnd + ") { @F@ dispatch(c, c.ctr); @R@ }");
                 return true;
             }
             auto it = f.tables.find(pc);
@@ -202,16 +351,16 @@ bool Emitter::insn(const Function& f, u32 pc, u32 w, std::string& o, bool& usesJ
                     if (!done.insert(t).second) continue;
                     s += fmt(" case %s: goto L_%08X;", hex(t).c_str(), t);
                 }
-                s += " default: dispatch(c, c.ctr); " + ret(f) + " }";
+                s += " default: @F@ dispatch(c, c.ctr); @R@ " + ret(f, false) + " }";
                 line(s);
                 return true;
             }
-            if (cnd == "true") line("dispatch(c, c.ctr); " + ret(f));
-            else line("if (" + cnd + ") { dispatch(c, c.ctr); " + ret(f) + " }");
+            if (cnd == "true") line("@F@ dispatch(c, c.ctr); @R@ " + ret(f, false));
+            else line("if (" + cnd + ") { @F@ dispatch(c, c.ctr); @R@ " + ret(f, false) + " }");
             return true;
         }
         case 50:
-            line(fmt("rfi(c, %s);", hex(pc).c_str()));
+            line(fmt("@F@ rfi(c, %s);", hex(pc).c_str()));
             return true;
         case 150:  // isync
             return true;
@@ -322,8 +471,7 @@ bool Emitter::insn(const Function& f, u32 pc, u32 w, std::string& o, bool& usesJ
         const bool upd = op(w) == 57 || op(w) == 61;
         const bool st = op(w) >= 60;
         std::string ea = A == 0 && !upd ? hex(u32(d)) : fmt("%s + %s", R(A).c_str(), hex(u32(d)).c_str());
-        line(fmt("{ u32 ea = %s; %s(c, %u, ea, %s, c.gqr[%u]);%s }", ea.c_str(), st ? "psqStore" : "psqLoad", D,
-                 W ? "true" : "false", I, upd ? (" " + R(A) + " = ea;").c_str() : ""));
+        line(psq(st, D, ea, W, I, upd ? " " + R(A) + " = ea;" : ""));
         return true;
     }
     case 59:
@@ -393,8 +541,8 @@ bool Emitter::op31(u32 pc, u32 w, std::string& o) const {
     case 0: line(fmt("c.cmps(%u, s32(%s), s32(%s));", crfD(w), ra.c_str(), rb.c_str())); return true;
     case 32: line(fmt("c.cmpu(%u, %s, %s);", crfD(w), ra.c_str(), rb.c_str())); return true;
     case 4:
-        if (D == 31) line(fmt("trap(c, %s);", hex(pc).c_str()));
-        else line(fmt("if (%s) trap(c, %s);", trapCond(D, ra, rb).c_str(), hex(pc).c_str()));
+        if (D == 31) line(fmt("@F@ trap(c, %s); @R@", hex(pc).c_str()));
+        else line(fmt("if (%s) { @F@ trap(c, %s); @R@ }", trapCond(D, ra, rb).c_str(), hex(pc).c_str()));
         return true;
     case 19: line(rd + " = c.getcr();"); return true;
     case 144: line(fmt("c.mtcrf(0x%02X, %s);", (w >> 12) & 0xFF, rs.c_str())); return true;
@@ -432,10 +580,11 @@ bool Emitter::op31(u32 pc, u32 w, std::string& o) const {
     case 727: line(fmt("wr64(%s, dbits(%s));", eaX(w).c_str(), F(D).c_str())); return true;
     case 759: line(fmt("{ u32 ea = %s + %s; wr64(ea, dbits(%s)); %s = ea; }", ra.c_str(), rb.c_str(), F(D).c_str(), ra.c_str())); return true;
     case 983: line(fmt("wr32(%s, u32(dbits(%s)));", eaX(w).c_str(), F(D).c_str())); return true;
-    case 597: line(fmt("lswi(c, %u, %s, %u);", D, A ? R(A).c_str() : "0u", B ? B : 32)); return true;
-    case 725: line(fmt("stswi(c, %u, %s, %u);", D, A ? R(A).c_str() : "0u", B ? B : 32)); return true;
-    case 533: line(fmt("lswi(c, %u, %s, c.xerBytes);", D, eaX(w).c_str())); return true;
-    case 661: line(fmt("stswi(c, %u, %s, c.xerBytes);", D, eaX(w).c_str())); return true;
+    // (string loads and stores address registers by number: through the Ctx)
+    case 597: line(fmt("@F@ lswi(c, %u, %s, %u); @R@", D, A ? R(A).c_str() : "0u", B ? B : 32)); return true;
+    case 725: line(fmt("@F@ stswi(c, %u, %s, %u); @R@", D, A ? R(A).c_str() : "0u", B ? B : 32)); return true;
+    case 533: line(fmt("@F@ lswi(c, %u, %s, c.xerBytes); @R@", D, eaX(w).c_str())); return true;
+    case 661: line(fmt("@F@ stswi(c, %u, %s, c.xerBytes); @R@", D, eaX(w).c_str())); return true;
     // logical / shifts (dest rA)
     case 28: line(fmt("%s = %s & %s;", ra.c_str(), rs.c_str(), rb.c_str())); rec(ra); return true;
     case 60: line(fmt("%s = %s & ~%s;", ra.c_str(), rs.c_str(), rb.c_str())); rec(ra); return true;
@@ -458,7 +607,7 @@ bool Emitter::op31(u32 pc, u32 w, std::string& o) const {
     case 922: line(fmt("%s = u32(s32(s16(%s)));", ra.c_str(), rs.c_str())); rec(ra); return true;
     // system
     case 83: line(rd + " = c.msr;"); return true;
-    case 146: line(fmt("mtmsr(c, %s, %s);", rs.c_str(), hex(pc).c_str())); return true;
+    case 146: line(fmt("@F@ mtmsr(c, %s, %s); @R@", rs.c_str(), hex(pc).c_str())); return true;  // (may take an interrupt)
     case 210: line(fmt("mtsr(c, %u, %s);", A & 15, rs.c_str())); return true;
     case 242: line(fmt("mtsr(c, %s >> 28, %s);", rb.c_str(), rs.c_str())); return true;
     case 595: line(fmt("%s = mfsr(c, %u);", rd.c_str(), A & 15)); return true;
@@ -619,8 +768,7 @@ bool Emitter::ps(const Function&, u32 pc, u32 w, std::string& o) const {
         const bool st = x6 & 1, upd = x6 >= 38;
         const u32 W = (w >> 10) & 1, I = (w >> 7) & 7;
         std::string ea = upd ? fmt("%s + %s", R(A).c_str(), R(B).c_str()) : eaX(w);
-        line(fmt("{ u32 ea = %s; %s(c, %u, ea, %s, c.gqr[%u]);%s }", ea.c_str(), st ? "psqStore" : "psqLoad", D,
-                 W ? "true" : "false", I, upd ? (" " + R(A) + " = ea;").c_str() : ""));
+        line(psq(st, D, ea, W, I, upd ? " " + R(A) + " = ea;" : ""));
         return true;
     }
     return false;
@@ -635,12 +783,17 @@ void Emitter::function(const Function& f, std::string& o, const std::string& nam
         const u32 w = img_.word(pc);
         if (f.labels.count(pc) || (needEntryGoto && pc == f.entry)) body += fmt("L_%08X:\n", pc);
         body += fmt("    // %08X: %08X\n", pc, w);
-        if (!insn(f, pc, w, body, usesJb)) body += fmt("    illegal(c, %s, %s);\n", hex(pc).c_str(), hex(w).c_str());
-        if (f.tailEntries.count(pc)) body += fmt("    %s %s\n", callTo(pc + 4, pc, false).c_str(), ret(f).c_str());
+        if (!insn(f, pc, w, body, usesJb)) body += fmt("    @F@ illegal(c, %s, %s);\n", hex(pc).c_str(), hex(w).c_str());
+        if (f.tailEntries.count(pc)) body += fmt("    %s %s\n", callTo(pc + 4, pc, false).c_str(), ret(f, false).c_str());
     }
+    body += "    @F@\n";  // (falling off the end: a return)
+    std::string decl;
+    // A jump buffer (OSSaveContext's caller) keeps the Ctx: locals would not survive its second return.
+    body = regCache_ && !usesJb ? cacheRegisters(body, decl) : stripMarkers(body);
     o += "void " + name + "(Ctx& c) {\n";
     o += fmt("    if (g_trace) [[unlikely]] traceEnter(c, %s);\n", hex(f.entry).c_str());
     if (usesJb) o += "    JmpBuf jb;\n";
+    o += decl;
     if (needEntryGoto) o += fmt("    goto L_%08X;\n", f.entry);
     o += body;
     o += "}\n\n";

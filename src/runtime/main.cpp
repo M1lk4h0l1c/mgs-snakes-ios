@@ -51,6 +51,7 @@
 #include "hw/gx_fifo.h"
 #include "mods.h"
 #include "achievements.h"
+#include "cpu_speed.h"
 #include "discord.h"
 #include "runtime.h"
 #include "update.h"
@@ -107,6 +108,7 @@ void fatal(const char* fmt, ...) {
 // threads may hold locks, which can leave a dead, unclosable window behind.
 void quit(int code) {
     fflush(stdout);
+    rt::cpuspeed::restore(false);  // (SteamOS: the CPU governor found at start)
     if (logw::active()) logw::finish(code);  // the last line ("exit <code> after h:mm:ss"), all of it in the file
     fflush(stderr);
 #ifdef _WIN32
@@ -237,6 +239,7 @@ void restartGame(bool toLauncher) {
         closedir(d);
         for (int fd : close) ::close(fd);
     }
+    rt::cpuspeed::restore(true);  // (the new image gives the CPU governor back when it quits)
     if (s_argv && !s_restartProgram.empty()) {  // (an updated AppImage: the new file, not this mount)
         std::vector<char*> args;
         args.push_back(const_cast<char*>(s_restartProgram.c_str()));
@@ -1184,6 +1187,7 @@ int main(int argc, char** argv) {
     mods::codesInit();  // cheat codes (codes.ini), applied every retrace
     rt::update::init();  // a newer release on GitHub? (setting check_updates; a worker thread)
     rt::discord::init();  // Discord Rich Presence (setting discord_presence; a worker thread)
+    rt::cpuspeed::init();  // SteamOS: full CPU speed while the game runs (setting full_cpu_speed)
     viSetRate(settings::appliedFps(settings::get().fps));
     profilerStart();
     diagStart();  // stall reports and perf lines in the log (profiler.cpp)

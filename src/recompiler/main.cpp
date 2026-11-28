@@ -16,12 +16,15 @@
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: mgsrecomp <main.dol> <config dir> <out dir> [--files N]\n");
+        fprintf(stderr, "usage: mgsrecomp <main.dol> <config dir> <out dir> [--files N] [--no-regcache]\n");
         return 2;
     }
     int files = 48;
-    for (int i = 4; i < argc; i++)
+    bool regCache = true;
+    for (int i = 4; i < argc; i++) {
         if (!strcmp(argv[i], "--files") && i + 1 < argc) files = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--no-regcache")) regCache = false;  // guest registers in Ctx throughout (emit.cpp)
+    }
 
     const auto t0 = std::chrono::steady_clock::now();
     Image img;
@@ -51,6 +54,7 @@ int main(int argc, char** argv) {
 
     std::filesystem::create_directories(argv[3]);
     Emitter em(img, an, cfg);
+    em.setRegCache(regCache);
     if (!em.write(argv[3], files)) return 1;
 
     size_t insns = 0, tables = 0;
