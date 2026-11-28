@@ -159,8 +159,8 @@ void logStart() {
          (unsigned long long)(ms.ullTotalPhys >> 20), (unsigned long long)(ms.ullAvailPhys >> 20));
     logf("pc", "%s", gpuLine().c_str());
 #else
-    struct sysinfo si{};
-    sysinfo(&si);
+    struct ::sysinfo si{};
+    ::sysinfo(&si);
     logf("pc", "%u hardware threads, AVX2 %s; RAM %llu MiB, %llu MiB free", cores, hasAvx2() ? "yes" : "no",
          (unsigned long long)(u64(si.totalram) * si.mem_unit >> 20), (unsigned long long)(u64(si.freeram) * si.mem_unit >> 20));
 #endif
