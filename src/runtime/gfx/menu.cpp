@@ -1167,6 +1167,21 @@ void pageGame(settings::Settings& s) {
                                "from the next start, disc 2 at once).",
                   discReady() && discSecondFound() ? kText : kAmber))
         discPageOpen();
+    {
+        const bool found = discSecondFound();
+        const bool sel = rowBegin("Disc at start",
+                                  found ? "The disc the game starts from, from the next start. A save made on the other "
+                                          "disc still loads: the game asks for that disc and it goes in by itself."
+                                        : "The disc the game starts from, from the next start. Disc 2 has not been found "
+                                          "(GAME > Game discs): until it is, the game starts from disc 1.");
+        const int cur = s.startDisc == 2 ? 1 : 0;
+        const char* text = cur == 0 ? "DISC 1" : found ? "DISC 2" : "DISC 2 (NOT FOUND)";
+        const int next = choiceStep(cur, 2, selector("startdisc", text, cur > 0, cur < 1, sel), sel);
+        if (next != cur) {
+            s.startDisc = next + 1;
+            s_changed = true;
+        }
+    }
     if (toggleRow("Show launcher at start", s.launcher,
                   s_launcher ? "Off: from the next start Twin Snakes Recomp goes straight into the game. The launcher comes back "
                                "with this switch in the in-game menu (F1 or the controller's Back)."
@@ -1197,21 +1212,6 @@ void pageGame(settings::Settings& s) {
         quitToDesktop();
     }
     heading("GAMEPLAY");
-    {
-        const bool found = discSecondFound();
-        const bool sel = rowBegin("Disc at start",
-                                  found ? "The disc the game starts from, from the next start. A save made on the other "
-                                          "disc still loads: the game asks for that disc and it goes in by itself."
-                                        : "The disc the game starts from, from the next start. Disc 2 has not been found "
-                                          "(GAME > Game discs): until it is, the game starts from disc 1.");
-        const int cur = s.startDisc == 2 ? 1 : 0;
-        const char* text = cur == 0 ? "DISC 1" : found ? "DISC 2" : "DISC 2 (NOT FOUND)";
-        const int next = choiceStep(cur, 2, selector("startdisc", text, cur > 0, cur < 1, sel), sel);
-        if (next != cur) {
-            s.startDisc = next + 1;
-            s_changed = true;
-        }
-    }
     if (toggleRow("Fast loading", s.fastDisc,
                   "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner."))
         s_changed = true;
@@ -3400,9 +3400,10 @@ void hudFrameEnd(bool world) {
     const int side = on ? hudWindowSide(&opening) : 0;
     if (side != lastSide) AuroraSetHudWindowSide(lastSide = side);
     if (opening != lastOpening) AuroraSetHudWindowOpening(lastOpening = opening);
-    // Aiming in first person (the Stinger's sight): markers that follow a target keep their place
+    // Aiming in first person (the Stinger's sight): markers that follow a target go where the game
+    // put them; not behind the pause screen (its map's rails are slanted lines too)
     static bool lastAim = false;
-    const bool aim = on && firstPersonAim();
+    const bool aim = on && firstPersonAim() && !gamePaused();
     if (aim != lastAim) AuroraSetHudAimView(lastAim = aim);
     // Remove letterbox (the setting): the bars of cutscenes and event cameras left out
     static int lastBars = -1;

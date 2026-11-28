@@ -642,6 +642,14 @@ void hle_OverlayDraw(Ctx& c) {
 // pitch and yaw at FirstPersonPitch / FirstPersonYaw. The crawl view is left out - there the stick
 // crawls ahead and turns - by its dark ring: the bridge notes the retrace the ring's bracket last held
 // draws (gfx::shadeRingSeenAt; also with the ring left out).
+// The pause screen (Start in play): HudWindowFlags has 0x40000 while it is up (0x0004003F; 0x800 in
+// play, 0x0100180F with the codec - the cell and the Tower B roof, 2026-11-28). The first-person flag
+// stays set behind it.
+bool gamePaused() {
+    static const u32 flags = gameSym("HudWindowFlags");
+    return s_inPlay && flags && (rd32(flags) & 0x40000);
+}
+
 bool firstPersonAim() {
     static const u32 flag = gameSym("FirstPersonFlag");
     if (!s_inPlay || !flag || codecOpen()) return false;

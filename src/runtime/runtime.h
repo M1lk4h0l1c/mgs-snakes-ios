@@ -162,6 +162,7 @@ bool gameInPlay();                            // hle_game.cpp: a stage the playe
 bool codecOpen();                             // hle_game.cpp: the codec is on screen (in play)
 bool gameInTitle();                           // hle_game.cpp: the title stage (the title screen and its menus)
 bool firstPersonAim();                        // hle_game.cpp: in play, the view is Snake's own (not the crawl view)
+bool gamePaused();                            // hle_game.cpp: the pause screen is up (HudWindowFlags 0x40000)
 // hle_game.cpp: in play, the item window is open (-1, at the left), the weapon window (1, right), 0 neither;
 // *opening: that window is still opening (the usual HUD drawn with it)
 int hudWindowSide(bool* opening = nullptr);
