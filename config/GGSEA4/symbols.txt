@@ -4,6 +4,7 @@
 # identifications in Rebel Strike, which has the same SDK (masked code: call targets,
 # small-data offsets and address halves left out).
 # <address> <name>
+8000519C memcpy                  # Metrowerks runtime (__mem.c, in .init): a byte loop, forward or backward by overlap
 80005240 __start                 # the DOL's entry point
 # SDK OS (2003 SDK, 0x2301: OS and DVD "Jul 23 2003", most others "Apr 17 2003")
 8001E2AC OSSetCurrentContext     # sigmatch exact

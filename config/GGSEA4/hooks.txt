@@ -12,6 +12,9 @@ hle     OSSaveContext
 hle     OSLoadContext
 hle     OSInitContext
 
+# The runtime library's memcpy (a byte loop): native within MEM1 (src/runtime/hle_os.cpp)
+hle     memcpy
+
 # Debug output and fatal paths (src/runtime/hle_os.cpp)
 hle     OSReport
 hle     PPCHalt

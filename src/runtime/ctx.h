@@ -117,6 +117,12 @@ inline float bflt(u32 v) { return __builtin_bit_cast(float, v); }
 // Exact single->double conversion as the PowerPC load path does it (keeps SNaN payloads:
 // compilers copy integer data through lfs/stfs).
 inline double s2d(u32 x) {
+    // Normal numbers and zeros: the hardware conversion is exact and gives the same bits (the
+    // careful path below was ~20% of the game code's time on a Steam Deck: every lfs / psq_l).
+    // NaNs (payloads kept, signaling ones not quieted), infinities and denormals take that path.
+    const u32 e = x & 0x7F800000u;
+    if (e != 0x7F800000u && (e != 0 || (x & 0x7FFFFFu) == 0)) [[likely]]
+        return double(bflt(x));
     const u64 v = x;
     const u32 exp = (x >> 23) & 0xFF;
     const u32 frac = x & 0x7FFFFF;
@@ -275,6 +281,29 @@ void psqStoreQ(Ctx& c, u32 fs, u32 addr, bool w, u32 gqr);
         if (!w) wr32(addr + 4, d2s(c.ps1[fs]));
         return;
     }
+    psqStoreQ(c, fs, addr, w, gqr);
+}
+// The same with the register's two lanes as values, for recompiled code that keeps FPRs in
+// locals (src/recompiler/emit.cpp). The quantized paths go through the Ctx's slot for that
+// register, which such a function does not read meanwhile.
+[[clang::always_inline]] inline void psqLoadV(Ctx& c, u32 fd, u32 addr, bool w, u32 gqr, double& p0, double& p1) {
+    if (((gqr >> 16) & 7) < 4) [[likely]] {
+        p0 = s2d(rd32(addr));
+        p1 = w ? 1.0 : s2d(rd32(addr + 4));
+        return;
+    }
+    psqLoadQ(c, fd, addr, w, gqr);
+    p0 = c.f[fd];
+    p1 = c.ps1[fd];
+}
+[[clang::always_inline]] inline void psqStoreV(Ctx& c, u32 fs, u32 addr, bool w, u32 gqr, double p0, double p1) {
+    if ((gqr & 7) < 4) [[likely]] {
+        wr32(addr, d2s(p0));
+        if (!w) wr32(addr + 4, d2s(p1));
+        return;
+    }
+    c.f[fs] = p0;
+    c.ps1[fs] = p1;
     psqStoreQ(c, fs, addr, w, gqr);
 }
 

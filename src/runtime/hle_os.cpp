@@ -103,6 +103,36 @@ void hle_OSPanic(Ctx& c) {
 
 void hle_PPCHalt(Ctx& c) { fatal("the game halted (PPCHalt, called from %08X)", c.lr); }
 
+// memcpy(dst r3, src r4, n r5) (8000519C, Metrowerks' __mem.c in .init): one byte per iteration,
+// forward when src >= dst, else backward (so overlapping copies work, as memmove). Translated, a
+// byte took a load, a store and an interrupt poll: ~3% of the game thread in the dock on a Steam
+// Deck. Copies within cached MEM1 run natively; anything else (the VM region's pages, hardware,
+// R2_WATCH) through the translated body. The registers end as the loop leaves them.
+void hle_memcpy(Ctx& c) {
+    const u32 dst = c.r[3], src = c.r[4], n = c.r[5];
+    auto inMem1 = [](u32 a, u32 len) { return a >= 0x80000000u && a <= 0x81800000u && len <= 0x81800000u - a; };
+    if (g_watch || !inMem1(dst, n) || !inMem1(src, n)) {
+        static const GuestFn orig = lookupOrig(0x8000519Cu);
+        if (!orig) fatal("hle_memcpy: memcpy is not hooked at 8000519C");
+        orig(c);
+        return;
+    }
+    if (n) {
+        memmove(hp(dst), hp(src), n);
+        c.r[0] = *hp(src >= dst ? src + n - 1 : src);  // the last byte the loop moved
+    }
+    if (src >= dst) {
+        c.r[4] = src - 1 + n;
+        c.r[6] = dst - 1 + n;
+    } else {
+        c.r[4] = src;
+        c.r[6] = dst;
+    }
+    c.r[5] = 0;
+    c.ca = 1;
+    c.cr[0] = u8(2 | c.so);
+}
+
 // RealMode(addr) (2003 SDK, __OSInitMemoryProtection): turns translation off with an rfi into
 // the physical address of a BAT setup routine (Config24MB / Config48MB by the simulated memory
 // size), which writes the BATs for that much memory and returns to RealMode's caller with

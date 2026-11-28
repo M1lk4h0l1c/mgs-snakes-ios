@@ -41,6 +41,10 @@ xkbcommon, ALSA / PulseAudio / PipeWire, udev and D-Bus development packages).
 tools/build_linux.sh --disc "<your Twin Snakes disc 1.rvz>"     # -> build/linux/mgs_snakes
 ```
 
+On a Steam Deck the game asks SteamOS for full CPU speed while it runs (F1, DISPLAY ->
+PERFORMANCE, "Full CPU speed", on by default) and puts the old setting back when it quits:
+SteamOS otherwise keeps the CPU near its base clock, and busy places run at 30 fps.
+
 ## Reporting a problem
 
 Open an issue on the [Issues](../../issues/new/choose) page and pick **Bug report** (or **Feature

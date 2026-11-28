@@ -87,9 +87,16 @@ else()
     set(_r2_recomp mgsrecomp)
     set(_r2_recomp_dep mgsrecomp)
 endif()
+# Guest registers kept in each translated function's locals (src/recompiler/emit.cpp); OFF keeps
+# them in the Ctx throughout, as before (a comparison when something behaves differently)
+option(R2_REGCACHE "Recompiled functions keep guest registers in locals" ON)
+set(_r2_recomp_args)
+if(NOT R2_REGCACHE)
+    list(APPEND _r2_recomp_args --no-regcache)
+endif()
 add_custom_command(
     OUTPUT ${GEN_SOURCES} "${GEN_DIR}/funcs.h"
-    COMMAND ${_r2_recomp} "${R2_DOL}" "${CMAKE_SOURCE_DIR}/config/GGSEA4" "${GEN_DIR}" --files ${R2_GEN_FILES}
+    COMMAND ${_r2_recomp} "${R2_DOL}" "${CMAKE_SOURCE_DIR}/config/GGSEA4" "${GEN_DIR}" --files ${R2_GEN_FILES} ${_r2_recomp_args}
     DEPENDS ${_r2_recomp_dep} "${R2_DOL}" ${R2_CONFIG}
     COMMENT "Recompiling main.dol"
     VERBATIM)
@@ -189,6 +196,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/savestate.cpp
     src/runtime/hotkeys.cpp
     src/runtime/achievements.cpp
+    src/runtime/cpu_speed.cpp
     src/runtime/discord.cpp
     src/runtime/ra_web_login.cpp
     src/runtime/http.cpp

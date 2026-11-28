@@ -7,12 +7,16 @@ class Emitter {
 public:
     Emitter(const Image& img, const Analysis& an, const Config& cfg) : img_(img), an_(an), cfg_(cfg) {}
     bool write(const std::string& outDir, int files);
+    void setRegCache(bool on) { regCache_ = on; }
 
 private:
     using u32 = uint32_t;
     std::string fn(u32 a) const;
     std::string callTo(u32 t, u32 pc, bool needJb) const;
-    std::string ret(const Function& f) const;  // a return: to a local LR target, else to the caller
+    // a return: to a local LR target, else to the caller; flush: write the cached registers back
+    // first (not right after a call, whose results are in the Ctx: see function())
+    std::string ret(const Function& f, bool flush = true) const;
+    static std::string cacheRegisters(const std::string& body, std::string& decl);
     void function(const Function& f, std::string& o, const std::string& name) const;
     bool insn(const Function& f, u32 pc, u32 w, std::string& o, bool& usesJb) const;
     bool op31(u32 pc, u32 w, std::string& o) const;
@@ -24,4 +28,5 @@ private:
     const Image& img_;
     const Analysis& an_;
     const Config& cfg_;
+    bool regCache_ = true;
 };
