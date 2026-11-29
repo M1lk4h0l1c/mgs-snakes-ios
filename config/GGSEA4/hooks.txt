@@ -15,6 +15,10 @@ hle     OSInitContext
 # The runtime library's memcpy (a byte loop): native within MEM1 (src/runtime/hle_os.cpp)
 hle     memcpy
 
+# The SDK's audio sample rate converter check: timed with the host's clock, it never passes under
+# arm64 translation (Android's x86_64 emulators) (src/runtime/hle_os.cpp)
+hle     AISrcInit
+
 # Debug output and fatal paths (src/runtime/hle_os.cpp)
 hle     OSReport
 hle     PPCHalt

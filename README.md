@@ -13,9 +13,19 @@ translated to C++ ahead of time and runs on a native runtime that stands in for 
 hardware. **No game data is included**: you need your own disc images of the USA release
 (`GGSEA4`, revision 0, discs 1 and 2), for the downloads as for your own build.
 
-> Status: in development. The game boots and plays (disc 1 so far tested up to Ocelot's torture),
-> with sound, widescreen, the port's menu, Discord Rich Presence and RetroAchievements. There are
-> no downloads yet.
+**Downloads**: Windows (zip), Linux / Steam Deck (AppImage), macOS (Apple Silicon, zip) and
+Android (APK, experimental) builds are on the [Releases](../../releases) page. They contain the
+game's code in recompiled form, none of its data: start the program and choose your disc images
+on the launcher's disc page (type or paste a path, pick it in the file dialog, or find it in the
+built-in browser). Disc 2 next to disc 1 is found by itself. Or build it yourself (below): the
+build recompiles the game from your disc 1. The Windows zip is portable (everything of yours
+stays in its `user` folder) and brings the Visual C++ runtime with it; it needs a CPU with AVX2
+(Intel Haswell / AMD Ryzen or newer) and says so otherwise.
+
+> Status: playable on Windows, Linux (also as an AppImage for the Steam Deck) and macOS, with
+> sound, widescreen and ultrawide, the port's menu, cheats, save states, texture packs, Discord
+> Rich Presence and RetroAchievements; the Android build is experimental (see below). Played
+> through disc 1 so far; disc 2 and the change of discs have had less testing.
 
 ## Building (Windows)
 
@@ -45,6 +55,44 @@ On a Steam Deck the game asks SteamOS for full CPU speed while it runs (F1, DISP
 PERFORMANCE, "Full CPU speed", on by default) and puts the old setting back when it quits:
 SteamOS otherwise keeps the CPU near its base clock, and busy places run at 30 fps.
 
+## Building (macOS, Apple Silicon)
+
+Requirements: the Xcode command line tools (`xcode-select --install`), CMake 3.25+ and Ninja
+(`brew install cmake ninja`). Dawn (Metal), SDL3 and the other libraries are fetched and linked
+in statically: the app needs nothing installed to run.
+
+```bash
+tools/build_macos.sh --disc "<your Twin Snakes disc 1.rvz>"     # -> build/macos/Twin Snakes Recomp.app
+```
+
+Copy `Twin Snakes Recomp.app` anywhere; disc images in the same folder as the app are found by
+themselves. Settings, saves, states and logs live in
+`~/Library/Application Support/Twin Snakes Recomp/`. The arm64 loader allows only
+position-independent programs, so (as on Android) a save state loads only into the session that
+made it; the game's own saves on the memory card are not affected.
+
+If the app or the discs are in Downloads, Desktop or Documents, macOS asks once whether the app
+may use that folder: allow it (System Settings > Privacy & Security > Files and Folders changes it
+later). The app is signed ad hoc. A downloaded copy is quarantined: open it once, then choose
+Open Anyway in System Settings > Privacy & Security (or run
+`xattr -dr com.apple.quarantine "Twin Snakes Recomp.app"`). Updates: the menu says when a new
+version is out and opens its page.
+
+## Android (experimental)
+
+The APK (`TwinSnakesRecomp-v<version>-android-arm64.apk`) is for 64-bit ARM phones and handhelds
+with Vulkan 1.1 (Android 10 or newer). It is new and has had little testing on real devices:
+reports are welcome. Install it, start it and choose your disc 1 image in the system's file
+picker. For disc 2, copy its image into `Android/data/io.github.gminustwo.mgssnakes/files` over
+USB (that folder is also where settings, the memory card, save states and logs are). A controller
+works, and touch controls are on screen; the back button or gesture opens the menu. A save state
+loads only in the session that made it. Updates: the menu says when a new version is out and
+opens its page; install the new APK over the old one.
+
+To build it (on Windows): `powershell -ExecutionPolicy Bypass -File tools\build_android.ps1 -Disc
+"<your disc 1.rvz>"` after `tools\build.ps1` (it needs the Android SDK with an NDK, build-tools,
+platforms;android-35 and a JDK 17+).
+
 ## Reporting a problem
 
 Open an issue on the [Issues](../../issues/new/choose) page and pick **Bug report** (or **Feature
@@ -52,7 +100,7 @@ request** for an idea): the form asks for what helps. Please check the open issu
 report one problem per issue. What to have at hand:
 
 - **The version**: under the menu's title (F1, or the controller's Back / Select), e.g.
-  "VERSION 0.1.0". Newer versions may already fix it: the menu offers updates at the top of its
+  "VERSION 1.0.0". Newer versions may already fix it: the menu offers updates at the top of its
   first page.
 - **What happened and where**: the area (or menu, cutscene, codec call) and the moment, whether
   it happens every time, and how to get there.
@@ -62,6 +110,8 @@ report one problem per issue. What to have at hand:
   one by its date and time, and drag it into the issue. It's in:
   - Windows: `user\logs` next to `mgs_snakes.exe`
   - Steam Deck / Linux: `~/.local/share/Twin Snakes Recomp/logs`
+  - macOS: `~/Library/Application Support/Twin Snakes Recomp/logs`
+  - Android: `Android/data/io.github.gminustwo.mgssnakes/files/logs` (over USB from a PC)
 
   It lists your settings, the frame rate every 30 seconds, and what the game was doing in a
   freeze or a crash. It also shows folder paths, which can include your user name: edit those
@@ -80,10 +130,13 @@ report one problem per issue. What to have at hand:
   [Aurora](https://github.com/encounter/aurora), the menu, save states, mods and the updater.
 
 Built on [Red Two](https://github.com/gminustwo/red_two), the Rogue Leader recompilation: its
-recompiler and runtime are this project's base.
+recompiler and runtime are this project's base, and the macOS port comes from Red Two's, by Matt
+Bousendorfer. Rendering is [Aurora](https://github.com/encounter/aurora)'s.
 
 ## Legal
 
 Twin Snakes Recomp is not affiliated with or endorsed by Konami, Silicon Knights or Nintendo.
-It contains no game code or data: you supply your own discs. Licensed under the MIT license (see
-`LICENSE`); third-party libraries keep their own licenses.
+This repository contains no game code or data: you supply your own discs. Licensed under the MIT
+license (see `LICENSE`), which covers this repository's own code only, not the game's code that a
+build (and the prebuilt downloads) contain in recompiled form; third-party libraries keep their
+own licenses.

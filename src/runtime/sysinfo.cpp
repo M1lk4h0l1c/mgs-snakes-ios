@@ -21,8 +21,17 @@
 #include <intrin.h>
 #include <tlhelp32.h>
 #else
+#if defined(__x86_64__) || defined(__i386__)
 #include <cpuid.h>
+#endif
+#ifdef __APPLE__
+// macOS: memory and the model through sysctl / the Mach host statistics, the parent through libproc
+#include <libproc.h>
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#else
 #include <sys/sysinfo.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -38,11 +47,23 @@ bool hasAvx2() {
     int r[4];
     __cpuidex(r, 7, 0);
     return (r[1] >> 5) & 1;
-#else
+#elif defined(__x86_64__) || defined(__i386__)
     unsigned a, b, c, d;
     return __get_cpuid_count(7, 0, &a, &b, &c, &d) && ((b >> 5) & 1);
+#else
+    return false;  // (ARM: no AVX2; the build is for the baseline)
 #endif
 }
+
+#ifdef __APPLE__
+std::string sysctlText(const char* name) {
+    char b[256] = "";
+    size_t len = sizeof b - 1;
+    if (sysctlbyname(name, b, &len, nullptr, 0) != 0) return {};
+    b[len < sizeof b ? len : sizeof b - 1] = 0;
+    return b;
+}
+#endif
 
 // the program that started this one (its executable's name)
 std::string parentName() {
@@ -66,6 +87,9 @@ std::string parentName() {
         }
     CloseHandle(snap);
     return name;
+#elif defined(__APPLE__)
+    char b[2 * MAXCOMLEN + 1] = "";
+    return proc_name(int(getppid()), b, sizeof b) > 0 ? std::string(b) : std::string();
 #else
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/comm", int(getppid()));
@@ -145,6 +169,8 @@ void logStart() {
 #endif
 #ifdef _WIN32
     const std::string pkg = std::string(package) + (mods::portable() ? ", portable (user folder next to the program)" : ", installed");
+#elif defined(__APPLE__)
+    const std::string pkg = std::string(package) + ", macOS app";
 #else
     const std::string pkg = getenv("APPIMAGE") ? std::string(package) + ", AppImage" : std::string(package);
 #endif
@@ -158,6 +184,23 @@ void logStart() {
     logf("pc", "%u hardware threads, AVX2 %s; RAM %llu MiB, %llu MiB free", cores, hasAvx2() ? "yes" : "no",
          (unsigned long long)(ms.ullTotalPhys >> 20), (unsigned long long)(ms.ullAvailPhys >> 20));
     logf("pc", "%s", gpuLine().c_str());
+#elif defined(__APPLE__)
+    u64 total = 0;
+    size_t len = sizeof total;
+    sysctlbyname("hw.memsize", &total, &len, nullptr, 0);
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    vm_size_t page = 0;
+    host_page_size(mach_host_self(), &page);
+    u64 avail = 0;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &n) == KERN_SUCCESS)
+        avail = (u64(vm.free_count) + u64(vm.inactive_count) + u64(vm.purgeable_count)) * u64(page);
+    logf("pc", "%u hardware threads; RAM %llu MiB, %llu MiB free or reclaimable", cores, (unsigned long long)(total >> 20),
+         (unsigned long long)(avail >> 20));
+    const std::string model = sysctlText("hw.model"), chip = sysctlText("machdep.cpu.brand_string"),
+                      os = sysctlText("kern.osproductversion");
+    logf("pc", "Mac %s, %s, macOS %s", model.empty() ? "?" : model.c_str(), chip.empty() ? "?" : chip.c_str(),
+         os.empty() ? "?" : os.c_str());
 #else
     struct ::sysinfo si{};
     ::sysinfo(&si);
