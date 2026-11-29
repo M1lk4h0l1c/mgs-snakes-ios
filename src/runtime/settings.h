@@ -140,7 +140,7 @@ struct Settings {
     unsigned cheatWeapons = 0;          // weapons given, their ammo kept at the most
     int palKey = -1;                    // the PAL key's form held: -1 the game's own, 0 none, 1 warm, 2 cold, 3 hot
     bool maxGrip = false;               // the grip level at its most (the pull-ups' 300)
-    bool radarAlert = false;            // the radar kept as in an alert (Dolphin's "keep radar in alert mode")
+    bool radarAlert = false;            // the radar's map during alerts too (hle_RadarUpdate; Dolphin's "keep radar in alert mode")
     // the end-of-game rank's figures: total time, saves, continues, kills, rations used
     bool rankLowTime = false, rankNoSaves = false, rankNoContinues = false, rank999Kills = false, rankNoRations = false;
     // RetroAchievements (achievements.cpp): softcore only. The account's name and its login token

@@ -1411,7 +1411,8 @@ void pageCheats(settings::Settings& s) {
                   "Snake's grip is at its highest level (as after all the pull-ups): he hangs on the longest."))
         s_changed = true;
     if (toggleRow("Radar in alert mode", s.radarAlert,
-                  "As Dolphin's \"keep radar in alert mode\" code: the radar stays as it is during an alert."))
+                  "The radar keeps showing the map during an alert, evasion and caution. The alert itself runs "
+                  "as usual (the enemies, the music, the alert count). A jammed radar stays jammed."))
         s_changed = true;
     // Dolphin's codes for this game, built in (cheat_list.h; hle_game.cpp cheatsTick)
     const auto bitRow = [](const char* label, auto& bits, size_t i, const char* help) {

@@ -369,7 +369,7 @@ void save() {
     fprintf(f, "cheat_weapons=%s\n", namesOf(s.cheatWeapons, cheats::kWeapons).c_str());
     fprintf(f, "# the PAL key's form held: game (as the game has it), none, warm, cold or hot\n");
     fprintf(f, "pal_key=%s\n", cheats::kPalKeyNames[std::clamp(s.palKey, -1, 3) + 1]);
-    fprintf(f, "# the grip level at its most; the radar kept as in an alert\n");
+    fprintf(f, "# the grip level at its most; the radar's map shown during alerts too\n");
     fprintf(f, "max_grip=%d\n", s.maxGrip);
     fprintf(f, "radar_alert=%d\n", s.radarAlert);
     fprintf(f, "# the end-of-game rank's figures: a low total time, no saves, no continues, 999 kills, no rations used\n");

@@ -273,10 +273,10 @@ constexpr u32 kLife = 0x11E, kLifeMax = 0x120, kO2 = 0x122, kO2Max = 0x124, kAmm
 constexpr u32 kActorLife = 0x5B2, kActorGrip = 0x158;
 constexpr int kWeapons = 22;  // weapon slots: M9 1, SOCOM 3, ... FAMAS 18, PSG1-T 19, book 21
 constexpr int kItemStealth = 8, kItemBandana = 32;
-// More of the record (Dolphin's code list names them): the grip level (s16), a radar field (s16:
-// 0 at each area's start, 2 from the user's hangar save; 0x7F17176C stores 1 there), and the
-// figures the end-of-game rank counts
-constexpr u32 kGripLevel = 0x154, kRadarBack = 0x13E, kGameTime = 0x160 /* u32 */, kSaves = 0x15E,
+// More of the record (Dolphin's code list names them): the grip level (s16), the alert phase (s16:
+// 0 sneaking, 1 alert, 2 evasion, 3 caution; hle_RadarUpdate below), and the figures the
+// end-of-game rank counts
+constexpr u32 kGripLevel = 0x154, kAlertPhase = 0x13E, kGameTime = 0x160 /* u32 */, kSaves = 0x15E,
               kContinues = 0x158, kKills = 0x16C, kRationsUsed = 0x15B8;
 
 inline s16 rd16s(u32 a) { return s16(rd16(a)); }
@@ -403,11 +403,8 @@ void cheatsTick() {
             const s16 most = rd16s(ammoMax + 2 * g.slot), want = most > 1 ? most : s16(g.amount);
             if (rd16s(ammo + 2 * g.slot) < want) wr16(ammo + 2 * g.slot, u16(want));
         }
-    // The grip level (the pull-ups, up to 300) and the radar: Dolphin's "keep radar in alert mode"
-    // changes 0x7F17176C's store of 1 at the record + 0x13E to 0 (an instruction: recompiled here) -
-    // here a 1 there goes back to 0 at the next retrace. Not seen in an alert yet.
+    // The grip level (the pull-ups, up to 300). (The radar in alert mode: hle_RadarUpdate.)
     if (s.maxGrip && rd16s(rec + kGripLevel) < 300) wr16(rec + kGripLevel, 300);
-    if (s.radarAlert && rd16(rec + kRadarBack) == 1) wr16(rec + kRadarBack, 0);
     // the end-of-game rank's figures (the codes' values): total time 160 retraces, saves 0,
     // continues 0, kills 999, rations used 0
     if (s.rankLowTime && rd32(rec + kGameTime) != 160) wr32(rec + kGameTime, 160);
@@ -445,6 +442,37 @@ void hle_TortureUpdate(Ctx& c) {
     if (most > 0) fill();
     orig(c);
     if (most > 0) fill();
+}
+
+// --- Radar in alert mode -----------------------------------------------------------------------------
+// During an alert, evasion or caution the radar shows the alert instead of the map. Dolphin's "keep
+// radar in alert mode" code writes `li r0,0` over the alert start's `li r0,1` (7F171820), and this port's
+// first version put the phase (the record + 0x13E) back to 0 every retrace: either way the game started
+// a new alert every frame (the alert code, the music, the alert count 60 a second) and the enemies, who
+// read the phase in some 300 places, never went through a real alert. That left the Communication Tower
+// B elevator's ambush unfinished (the user's state, 2026-11-28: the ride never ended). Now the phase is
+// left alone and only the radar sees sneaking: RadarUpdate (7F2ED5A8, its object's act function) is the
+// radar's only reader of the phase (its mode getter 7F2EBC94 and 7F2ED0DC); the phase is 0 while it runs
+// and back to what it was after. The jammed radar (game flags 16 / 128: mode 4) stays jammed.
+void hle_RadarUpdate(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("RadarUpdate"));
+    if (!orig) fatal("hle_RadarUpdate: RadarUpdate is not hooked at its symbols.txt address");
+    const u32 rec = settings::get().radarAlert && s_inPlay ? statusRecord() : 0;
+    const s16 phase = rec ? rd16s(rec + kAlertPhase) : 0;
+    static s16 s_told = 0;
+    if (phase < 1 || phase > 3) {
+        if (rec) s_told = 0;
+        orig(c);
+        return;
+    }
+    if (phase != s_told) {
+        s_told = phase;
+        logf("cheat", "radar in alert mode: the radar shows the map (the game's phase: %s)",
+             phase == 1 ? "alert" : phase == 2 ? "evasion" : "caution");
+    }
+    wr16(rec + kAlertPhase, 0);
+    orig(c);
+    if (rd16s(rec + kAlertPhase) == 0) wr16(rec + kAlertPhase, u16(phase));
 }
 
 // --- Psycho Mantis reads the memory card ---------------------------------------------------------
