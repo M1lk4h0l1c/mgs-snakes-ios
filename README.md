@@ -2,6 +2,7 @@
 
 [![release](https://img.shields.io/github/v/release/gminustwo/mgs-snakes?filter=v%2A&sort=semver&display_name=tag&label=release&color=orange)](https://github.com/gminustwo/mgs-snakes/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/gminustwo/mgs-snakes/total?label=downloads&color=brightgreen)](https://github.com/gminustwo/mgs-snakes/releases)
+[![Discord](https://img.shields.io/discord/1576049471647912086?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/8ZPcu2gJpM)
 [![Patreon](https://img.shields.io/badge/Patreon-support-F96854?logo=patreon&logoColor=white)](https://www.patreon.com/rengar1)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/rengar12707)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/rengar)
@@ -25,7 +26,46 @@ stays in its `user` folder) and brings the Visual C++ runtime with it; it needs 
 > Status: playable on Windows, Linux (also as an AppImage for the Steam Deck) and macOS, with
 > sound, widescreen and ultrawide, the port's menu, cheats, save states, texture packs, Discord
 > Rich Presence and RetroAchievements; the Android build is experimental (see below). Played
-> through disc 1 so far; disc 2 and the change of discs have had less testing.
+> through disc 1 and into disc 2 (the change of discs works in play); disc 2 has had less
+> testing.
+
+## What's in it
+
+The port's menu opens with F1, or Back + Start on a controller in play (Back alone elsewhere).
+
+- **Both discs.** The game changes to disc 2 by itself when the story gets there: no swapping, no
+  menus. GAME > "Disc at start" boots straight from disc 2.
+- **Widescreen and ultrawide.** 16:9, 21:9 and 32:9, with the game's view widened (not
+  stretched) and the HUD moved to the screen edges: life and O2 bars, radar, item and weapon
+  windows, the pause screen's map. The PSG1 scope and the Stinger's sight keep their shape. An
+  option removes the cutscene letterbox.
+- **Controls.** The MGS2 Master Collection layout by default (the GameCube layout is an option),
+  the Master Collection's keyboard and mouse layouts (A and B), mouse and gyro aiming in first
+  person, Invert Y and rebinding. Button prompts (pause screen, codec, incoming calls, the
+  torture) show your controller's buttons or your keys.
+- **Psycho Mantis.** Move the controller to port 2, 3 or 4 from the menu, and choose which games
+  he finds on your memory card and how many saves he counts. The menu also has Meryl's codec
+  frequency, for anyone without the case's back.
+- **Cheats.** Invincibility, infinite ammo, O2 and grip, no reloading, the stealth suit and
+  bandana, any item or weapon, the PAL key's form, passing Ocelot's torture, a radar that keeps
+  its map during alerts, and the rank figures. Weapons that can start a fight early (the PSG1)
+  ask first.
+- **Texture packs.** Dolphin's packs work as they are (their `GGSEA4` folder goes in `textures`
+  next to the saves), and the menu can import the ones in Dolphin's folder.
+- **Save states, fast loading and skipped intro logos.** The game starts straight at its title
+  screen.
+- **RetroAchievements** (sign in through your browser, so a password manager can fill it in) and
+  **Discord Rich Presence**.
+- **Steam Deck.** Full CPU speed while the game runs, for 60 fps where SteamOS's default holds it
+  at 30 (see Building (Linux)).
+- **Session logs.** Every start writes one, for bug reports (see Reporting a problem).
+
+Known limits:
+
+- The game runs at 60 fps. Higher frame rates are not supported yet: the game's logic is tied to
+  its frame rate.
+- A save state loads only into the version that made it (on macOS and Android, only in the same
+  session). The game's own saves on the memory card are not affected.
 
 ## Building (Windows)
 
