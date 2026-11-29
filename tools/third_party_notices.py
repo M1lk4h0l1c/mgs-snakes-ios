@@ -52,5 +52,7 @@ for name, d in entries:
 if (build / "dxcompiler.dll").is_file():
     t = (root / "tools" / "licenses" / "dxc.txt").read_text(encoding="utf-8").strip()
     parts.append(f"{'=' * 78}\nDirectXShaderCompiler\n{'=' * 78}\n{t}")
-out.write_text("\n\n".join(parts) + "\n", encoding="utf-8", newline="\n")
+# (open() rather than write_text(newline=...), which needs Python 3.10: macOS's own python3 is 3.9)
+with open(out, "w", encoding="utf-8", newline="\n") as f:
+    f.write("\n\n".join(parts) + "\n")
 print(f"{out}: {len(entries)} components")
