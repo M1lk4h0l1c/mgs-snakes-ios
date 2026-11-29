@@ -2,7 +2,9 @@
 //
 // The check: GitHub's API for the repository's latest release (drafts and pre-releases are never
 // "latest"), its tag (v1.3) against this build's version, and its assets: the Windows zip
-// (*-windows-x64.zip) or the AppImage (*-x86_64.AppImage), and SHA256SUMS.txt.
+// (*-windows-x64.zip), the AppImage (*-x86_64.AppImage, *-aarch64.AppImage), the macOS zip
+// (*-macos-arm64.zip) or the APK (*-android-arm64.apk), and SHA256SUMS.txt. (macOS and Android: the
+// release page only.)
 //
 // The install, on a worker thread:
 // - Windows: the zip goes to <program folder>\update\, is checked, and every file in it except
@@ -435,6 +437,12 @@ void checkWorker() {
     u64 assetSize = 0;
 #ifdef _WIN32
     const char* suffix = "-windows-x64.zip";
+#elif defined(__ANDROID__)
+    const char* suffix = "-android-arm64.apk";
+#elif defined(__APPLE__)
+    const char* suffix = "-macos-arm64.zip";
+#elif defined(__aarch64__)
+    const char* suffix = "-aarch64.AppImage";
 #else
     const char* suffix = "-x86_64.AppImage";
 #endif

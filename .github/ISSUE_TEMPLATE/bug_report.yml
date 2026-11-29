@@ -12,8 +12,8 @@ body:
     id: version
     attributes:
       label: Twin Snakes Recomp version
-      description: Shown under the menu's title (F1, or the controller's Back / Select button), e.g. "VERSION 0.1.0", and on the log's first line.
-      placeholder: "0.1.0"
+      description: Shown under the menu's title (F1, or the controller's Back / Select button), e.g. "VERSION 1.0.0", and on the log's first line.
+      placeholder: "1.0.0"
     validations:
       required: true
 
@@ -25,6 +25,8 @@ body:
         - Windows (the release zip)
         - Steam Deck (the AppImage)
         - Linux desktop (the AppImage)
+        - macOS (the app)
+        - Android (the APK)
         - Built from source
     validations:
       required: true
@@ -56,6 +58,8 @@ body:
         **A bug report needs the log of the play session where the problem happened.** Every start of Twin Snakes Recomp writes a new log, named by the date and time it started (`mgs_snakes_2026-11-19_18-36-22.log`). If you started Twin Snakes Recomp again after the problem, the newest log is from that later start: pick the one from the session where it happened, by its date and time. Drag it into this box.
         - **Windows**: the `user\logs` folder next to `mgs_snakes.exe` (an older install without a `user` folder: `%APPDATA%\Twin Snakes Recomp\logs`)
         - **Steam Deck / Linux**: `~/.local/share/Twin Snakes Recomp/logs`
+        - **macOS**: `~/Library/Application Support/Twin Snakes Recomp/logs`
+        - **Android**: `Android/data/io.github.gminustwo.mgssnakes/files/logs` (over USB from a PC)
 
         It lists your settings, the frame rate every 30 seconds, and what the game was doing in a freeze or a crash. It also shows folder paths, which can include your user name: edit those out if you like.
       placeholder: "Drop mgs_snakes_<date>_<time>.log here"

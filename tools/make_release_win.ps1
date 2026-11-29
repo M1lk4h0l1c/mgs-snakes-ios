@@ -63,24 +63,28 @@ Requirements
   64-bit Windows 10 or 11, a CPU with AVX2 (Intel Haswell / AMD Zen or newer), a graphics card
   with Direct3D 12 or Vulkan.
 
-Your own disc image
-  Twin Snakes Recomp needs your Twin Snakes disc (USA, GGSEA4, revision 0) as .iso, .gcm, .rvz or .wia
-  (Dolphin's formats), wherever it is: start mgs_snakes.exe and choose it on the launcher's disc
-  page (type or paste its path, the file dialog, or the built-in browser). Twin Snakes Recomp remembers
-  it. One next to mgs_snakes.exe is found by itself; --disc "<path>" overrides for one start.
+Your own disc images
+  Twin Snakes Recomp needs your Twin Snakes discs (USA, GGSEA4, revision 0, discs 1 and 2) as
+  .iso, .gcm, .rvz or .wia (Dolphin's formats), wherever they are: start mgs_snakes.exe and choose
+  them on the launcher's disc page (type or paste a path, the file dialog, or the built-in
+  browser). Twin Snakes Recomp remembers them, and disc 2 next to disc 1 is found by itself. The
+  change of discs happens by itself too. Discs next to mgs_snakes.exe are found by themselves;
+  --disc "<path>" overrides disc 1 for one start.
 
 Playing
-  F1 or the controller's Back/View button opens the menu: display, controls, cheats and the
-  game's passcode unlocks, RetroAchievements (log in on the ACHIEVEMENTS page), mods, reset
-  and quit (first page). Save states: Back + RB / Back + LB (F5 / F8).
+  F1 or the controller's Back/View button opens the menu: display, controls, cheats,
+  RetroAchievements (log in on the ACHIEVEMENTS page), mods, reset and quit (first page).
+  Save states: Back + RB / Back + LB (F5 / F8).
 
 Where things are (portable: everything stays in this folder)
   user\ next to mgs_snakes.exe: settings, the memory card (user\saves\GGSEA4_A.raw; Dolphin and
   Nintendont .raw cards of any size work there), save states, session logs, the shader cache,
-  texture packs (user\textures\GGSEA4\) and codes. Coming from 1.0, the first start copies your
-  settings and controls into it, and the memory card if you unzipped over the old folder (else
-  copy its saves\GGSEA4_A.raw to user\saves\); the old files stay where they were.
+  texture packs (user\textures\GGSEA4\, laid out as in Dolphin's Load\Textures) and codes.
   The Microsoft Visual C++ runtime DLLs come with it: nothing to install.
+
+Reporting a problem
+  On GitHub Issues (github.com/gminustwo/mgs-snakes/issues), with the session log from
+  user\logs of the session where it happened.
 "@ | Set-Content -Encoding utf8 (Join-Path $stage "README.txt")
 
 New-Item -ItemType Directory -Force (Split-Path -Parent ([IO.Path]::GetFullPath($Out))) | Out-Null
