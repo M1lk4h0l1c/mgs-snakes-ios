@@ -62,3 +62,6 @@ hle     MantisReadCard
 
 # Pass the torture: the torture's own life kept full while the cheat is on (src/runtime/hle_game.cpp)
 hle     TortureUpdate
+
+# Radar in alert mode: the radar's update sees the phase as sneaking during an alert (src/runtime/hle_game.cpp)
+hle     RadarUpdate
