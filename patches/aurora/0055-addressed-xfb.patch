@@ -1,0 +1,150 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+index 23ae95f..3766013 100644
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -99,6 +99,7 @@ extern "C" {
+  *   u32 XFB height in logical lines (0 = the copy alone is the XFB, the default)
+  */
+ #define GX_AURORA_LOAD_DISP_COPY_DST 0x003C
++#define GX_AURORA_SET_XFB_ADDRESS 0x0043 // u32 guest XFB base, u8 repeat the preceding display copy
+ 
+ /**
+  * Widescreen: orthographic draws that follow take their coordinates as screen positions of the
+diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
+index 99365a3..ddf6244 100644
+--- a/lib/gfx/encoding.cpp
++++ b/lib/gfx/encoding.cpp
+@@ -345,7 +345,7 @@ void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo,
+   if (passInfo.xfbDst) {
+     const webgpu::gpu_prof::Zone zone{cmd, "XFB copy"};
+     const wgpu::TexelCopyTextureInfo src{
+-        .texture = passInfo.copySourceTexture,
++        .texture = passInfo.xfbSrc ? passInfo.xfbSrc : passInfo.copySourceTexture,
+         .origin =
+             wgpu::Origin3D{
+                 .x = static_cast<uint32_t>(passInfo.xfbRect.x),
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+index 3694ba9..fe0cac0 100644
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -100,6 +100,7 @@ struct RenderPass {
+   wgpu::Texture snapshotColorDst;
+   wgpu::TextureView snapshotDepthDst;
+   wgpu::Texture snapshotNormalDst;
++  wgpu::Texture xfbSrc; // optional source for a repeated display copy
+   wgpu::Texture xfbDst;
+   ClipRect xfbRect;
+   uint32_t xfbDstY = 0; // line within a composed XFB
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index b055176..23bba0d 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -585,9 +585,21 @@ struct PresentPool {
+ };
+ std::array<PresentPool, FrameSlotCount> g_presentPools;
+ 
+-webgpu::TextureWithSampler g_xfb;
++webgpu::TextureWithSampler g_xfb, g_otherXfb;
++uint32_t g_xfbAddress = 0, g_otherXfbAddress = 0;
++ClipRect g_lastXfbRect{};
++uint32_t g_lastXfbLine = 0;
+ 
+ const webgpu::TextureWithSampler& acquire_xfb(uint32_t width, uint32_t height, wgpu::TextureFormat format) {
++  const auto address = gx::g_gxState.xfbAddress;
++  if (address != g_xfbAddress) {
++    std::swap(g_xfb, g_otherXfb);
++    std::swap(g_xfbAddress, g_otherXfbAddress);
++    if (address != g_xfbAddress) {
++      g_xfb = {};
++      g_xfbAddress = address;
++    }
++  }
+   if (!g_xfb.texture || g_xfb.size.width != width || g_xfb.size.height != height || g_xfb.format != format) {
+     const wgpu::Extent3D size{width, height, 1};
+     const wgpu::TextureDescriptor desc{
+@@ -709,6 +721,12 @@ webgpu::TextureWithSampler xfb_present_source() {
+   return g_xfb.view ? g_xfb : current_frame_packet().efb.present_source();
+ }
+ 
++webgpu::TextureWithSampler xfb_at(uint32_t address) {
++  if (address == g_xfbAddress) return g_xfb;
++  if (address == g_otherXfbAddress) return g_otherXfb;
++  return {};
++}
++
+ void record_xfb_present(imgui::DrawData drawData, wgpu::BindGroup rmlBindGroup, bool rmlOverlay) {
+   auto& frame = current_frame_packet();
+   const auto& efb = frame.efb;
+@@ -791,6 +809,8 @@ void shutdown_recording() {
+     pool = {};
+   }
+   g_xfb = {};
++  g_otherXfb = {};
++  g_xfbAddress = g_otherXfbAddress = 0;
+   g_recorder.currentRenderPass = UINT32_MAX;
+   g_offscreenCache.clear();
+   g_recorder.offscreenColor = {};
+@@ -1128,9 +1148,21 @@ void copy_disp(ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth,
+   }
+   if (right > left && bottom > top) {
+     const auto height = xfbHeight != 0 ? xfbHeight : static_cast<uint32_t>(bottom - top);
+-    prevPass.xfbDst = acquire_xfb(static_cast<uint32_t>(right - left), height, color.format).texture;
+-    prevPass.xfbRect = {.x = left, .y = top, .width = right - left, .height = bottom - top};
+-    prevPass.xfbDstY = static_cast<uint32_t>(dstY);
++    const ClipRect src{.x = left, .y = top, .width = right - left, .height = bottom - top};
++    // Aurora clears the EFB between frames, so repeat copies use the previous XFB.
++    const bool repeat = gx::g_gxState.repeatXfbCopy && g_xfb.texture && src.x == g_lastXfbRect.x &&
++                        src.y == g_lastXfbRect.y && src.width == g_lastXfbRect.width &&
++                        src.height == g_lastXfbRect.height;
++    auto previous = repeat ? g_xfb.texture : wgpu::Texture{};
++    auto destination = acquire_xfb(static_cast<uint32_t>(src.width), height, color.format).texture;
++    if (!repeat || previous.Get() != destination.Get()) {
++      prevPass.xfbDst = std::move(destination);
++      prevPass.xfbSrc = std::move(previous);
++      prevPass.xfbRect = repeat ? ClipRect{0, static_cast<int32_t>(g_lastXfbLine), src.width, src.height} : src;
++      prevPass.xfbDstY = static_cast<uint32_t>(dstY);
++    }
++    g_lastXfbRect = src;
++    g_lastXfbLine = static_cast<uint32_t>(dstY);
+   }
+   enqueue_pass(current_frame_packet(), g_recorder.currentRenderPass);
+   resume_pass_after_copy(prevPass, rect, clearColor, clearAlpha, clearDepth, clearColorValue, clearDepthValue);
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index 1bec820..4653c44 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -19,6 +19,7 @@ struct RecordedFrame {
+ void begin_recording(FramePacket& packet, size_t frameSlot);
+ void prepare_recording();
+ webgpu::TextureWithSampler xfb_present_source();
++webgpu::TextureWithSampler xfb_at(uint32_t address);
+ void record_xfb_present(imgui::DrawData drawData, wgpu::BindGroup rmlBindGroup, bool rmlOverlay);
+ RecordedFrame end_recording();
+ void shutdown_recording();
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index decc13a..97046dd 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -2298,6 +2298,9 @@ void handle_aurora(ByteReader& reader) noexcept {
+     const s32 width = reader.read<s32>();
+     const s32 height = reader.read<s32>();
+     g_gxState.dispCopySrc = {left, top, width, height};
++  } else if (subCmd == GX_AURORA_SET_XFB_ADDRESS) {
++    g_gxState.xfbAddress = reader.read<u32>();
++    g_gxState.repeatXfbCopy = reader.read<u8>() != 0;
+   } else if (subCmd == GX_AURORA_LOAD_DISP_COPY_DST) {
+     g_gxState.dispCopyDstY = reader.read<s32>();
+     g_gxState.xfbHeight = reader.read<u32>();
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index 99ccfcc..d078ecc 100644
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -468,6 +468,8 @@ struct GXState {
+   const void* texCopyDest = nullptr;
+   absl::flat_hash_map<const void*, CopyTextureRef> copyTextures;
+   gfx::ClipRect dispCopySrc{0, 0, 640, 480};
++  bool repeatXfbCopy = false;
++  u32 xfbAddress = 0;     // Guest base address of the display-copy destination
+   s32 dispCopyDstY = 0; // GX_AURORA_LOAD_DISP_COPY_DST: line within the XFB
+   u32 xfbHeight = 0;    // XFB height in logical lines (0 = the copy alone)
+ 

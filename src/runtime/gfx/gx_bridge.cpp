@@ -44,6 +44,8 @@
 #include <unordered_set>
 
 #include "../../../extern/aurora/lib/gx/fifo.hpp"
+#include "../../../extern/aurora/lib/gfx/recording.hpp"
+#include "../../../extern/aurora/lib/webgpu/gpu.hpp"
 
 #ifdef _WIN32
 // user32 SetWindowPos without pulling <windows.h> into this file (its macros clash with GX names).
@@ -75,12 +77,9 @@ u64 s_lastFrameTb = 0;
 u64 s_frames = 0;
 u64 s_vblanks = 0;    // retraces seen (R2_GX_SKIP windows)
 u32 s_frameDraws = 0;  // draws so far in this presented frame (R2_GX_SKIP i<from>-<to>)
+bool s_hasDisplayCopy = false; // a display copy still in the current frame packet
 bool s_topCopied = false;  // this frame already has a display copy at the XFB's first line
-// The EFB still holds exactly the picture the last complete display copy took: nothing drawn
-// and no clearing copy since. The Twin Snakes copies a finished picture a second time, into the
-// other XFB, at the next retrace when its next frame is not ready yet (that XFB is drawn over
-// before the VI shows it). Aurora starts each frame from a cleared EFB, so presenting that copy
-// showed a black frame - until the next picture came, often half the time in a slow scene.
+// True until a draw or clear changes the EFB after a complete display copy.
 bool s_efbFresh = false;
 u64 s_recopies = 0;  // such copies left out
 // Pictures copied into an XFB the VI never showed (see the display copy below): where and at
@@ -404,6 +403,7 @@ void endFrame() {
     s_frames++;
     s_frameDraws = 0;
     s_topCopied = false;
+    s_hasDisplayCopy = false;
     s_lastFrameTb = tbNow();
 }
 
@@ -1067,9 +1067,24 @@ void pushScopeOuter(u8* q) {
 }
 constexpr u32 kRingQuadsMin = 16;  // ring quads in one pass: the crawl view (it draws 64)
 
+u32 s_codecSnapshotAddr = 0, s_codecSnapshotImage = 0;
+u32 s_codecTextureId = 0, s_codecTextureVersion = 0;
+
+bool samplesCodecSnapshot() {
+    const u32 order = s_bp[0x28];  // texture used by TEV stage zero
+    if (!s_codecSnapshotAddr || !(order & 0x40) || !(s_bp[0] & 0xf)) return false;
+    const u32 base = texRegBase(order & 7);
+    const u32 addr = (s_bp[base + 0x14] & 0x1fffff) << 5;
+    if (addr != s_codecSnapshotAddr || s_bp[base + 8] != s_codecSnapshotImage || !s_codecTextureId) return false;
+    u32 id, version;
+    textureIdentity(addr, s_codecSnapshotImage, false, 1, physPtr(addr, 1), id, version);
+    return id == s_codecTextureId && version == s_codecTextureVersion;
+}
+
 void screenSpace2D() {
     const bool ortho = s_projKnown && s_xfProj[6] != 0;
     const u8 want = !ortho ? 0
+                    : samplesCodecSnapshot() ? 1
                     : s_scopeDraw ? 2
                     : ((s_screenSpaceWindow && asFloat(s_xfProj[0]) != 1.f) || s_ringDraw) ? 1
                                                                                          : 0;
@@ -1852,13 +1867,11 @@ void onCommand(const u8* p, u32 len) {
             u32 line = 0, lines = 0;
             const bool shown = disp && viLocateCopy(dest, stride, line, lines);
             const bool clears = v & (1u << 11);
-            // The picture just shown copied again into the other XFB (s_efbFresh): on the console
-            // it is drawn over before the VI shows that XFB, so it is no frame of its own here.
-            if (shown && s_efbFresh && s_frameDraws == 0) {
+            // A repeat updates the other XFB for CPU reads without presenting another frame.
+            const bool repeated = shown && s_efbFresh && s_frameDraws == 0;
+            if (repeated) {
                 if (s_recopies++ == 0 || s_copyLog)
                     logf("gfx", "display copy to %08X of the picture just shown (nothing drawn since): not shown again", dest);
-                s_efbFresh = !clears;
-                return;
             }
             // Reaching the bottom completes the frame. So does a second copy to the top (a
             // frame that never reached the bottom was a whole picture after all), which bounds
@@ -1866,8 +1879,8 @@ void onCommand(const u8* p, u32 len) {
             // its first 304-line frame while the VI still scans 450 lines (the new VI setup
             // lands at the next retrace), the second into an XFB the VI does not show yet, and
             // only the third completes: ~54,000 draws in one frame (Aurora patch 0018).
-            bool completes = shown && (line + h >= lines || (line == 0 && s_topCopied));
-            if (shown && line == 0) s_topCopied = true;
+            bool completes = shown && !repeated && (line + h >= lines || (line == 0 && s_topCopied));
+            if (shown && !repeated && line == 0) s_topCopied = true;
             // A complete picture copied into the XFB the last one went to, with the VI pointed
             // nowhere else since and not showing that XFB: the earlier one never reached the
             // screen, and this one does only if a flip follows. The Twin Snakes renders on through
@@ -1920,6 +1933,10 @@ void onCommand(const u8* p, u32 len) {
                 applyLetterboxFill();
             }
             if (shown) {
+                s_hasDisplayCopy = true;
+                aur(GX_AURORA_SET_XFB_ADDRESS);
+                fifo::write_u32(dest - line * stride);
+                fifo::write_u8(repeated);
                 aur(GX_AURORA_LOAD_DISP_COPY_DST);
                 fifo::write_u32(line);
                 fifo::write_u32(lines);
@@ -2202,28 +2219,134 @@ std::string stats() {
     return out;
 }
 
-// The game's frame snapshot (hle_XfbToTexture): an EFB copy to a texture, made through the same
-// path as the game's own copies (onCommand: the bridge's bookkeeping, then Aurora), with the
-// game's copy registers put back after it.
-bool snapshotFrameToTexture(u32 addr, u32 w, u32 h) {
-    if (!s_inFrame && !s_frames) return false;
-    auto bp = [](u32 v) {
-        const u8 cmd[5] = {0x61, u8(v >> 24), u8(v >> 16), u8(v >> 8), u8(v)};
-        onCommand(cmd, sizeof cmd);
-    };
-    const u32 saved[4] = {s_bp[0x49], s_bp[0x4A], s_bp[0x4B], s_bp[0x4D]};
-    logf("gfx", "frame snapshot to %08X (%ux%u RGB565) from the EFB; %u draws in the frame so far", addr, w, h, s_frameDraws);
-    bp(0xFEFFFFFFu);
-    bp(0x49000000u);                                                     // source: from the top left
-    bp(0x4A000000u | ((w - 1) & 0x3FF) | (((h - 1) & 0x3FF) << 10));     // w x h
-    bp(0x4B000000u | ((addr & 0x1FFFFFFF) >> 5));                        // destination
-    bp(0x4D000000u | ((w + 3) / 4));                                     // a row of 4x4 tiles of 32 bytes, in 32-byte lines
-    bp(0x52000000u | (4u << 4) | 3u);                                    // RGB565, clamped at the top and bottom; no clear
-    bp(0x49000000u | (saved[0] & 0xFFFFFF));
-    bp(0x4A000000u | (saved[1] & 0xFFFFFF));
-    bp(0x4B000000u | (saved[2] & 0xFFFFFF));
-    bp(0x4D000000u | (saved[3] & 0xFFFFFF));
-    return true;
+struct CodecPicture {
+    std::vector<u8> pixels;
+    u32 width = 0, height = 0;
+    aurora::texture::ReplacementRegistration registration;
+};
+static CodecPicture s_codecPicture;
+
+static void clearCodecPicture() {
+    if (s_codecPicture.registration.id) {
+        fifo::drain();
+        aurora::texture::unregister_replacement(s_codecPicture.registration);
+    }
+    s_codecPicture = {};
+}
+
+static void captureCodecPicture(const u8* pixels, u32 pitch, u32 width, u32 height, bool bgra) {
+    auto& pic = s_codecPicture;
+    pic.width = (width + 1) / 2;
+    pic.height = (height + 1) / 2;
+    pic.pixels.resize(size_t(pic.width) * pic.height * 4);
+    for (u32 y = 0; y < pic.height; ++y) {
+        const auto* row0 = pixels + size_t(y * 2) * pitch;
+        const auto* row1 = pixels + size_t(std::min(2 * y + 1, height - 1)) * pitch;
+        auto* out = pic.pixels.data() + size_t(y) * pic.width * 4;
+        for (u32 x = 0; x < pic.width; ++x, out += 4) {
+            const u32 left = 2 * x * 4, right = std::min(2 * x + 1, width - 1) * 4;
+            for (u32 c = 0; c < 3; ++c) {
+                const u32 i = bgra ? 2 - c : c;
+                const u8 value = (row0[left + i] + row0[right + i] + row1[left + i] + row1[right + i] + 2) / 4;
+                // Match the RGB565 precision of the guest texture.
+                out[c] = c == 1 ? (value & 0xfc) | (value >> 6) : (value & 0xf8) | (value >> 5);
+            }
+            out[3] = 255;
+        }
+    }
+}
+
+// Guest XFB memory stores native-resolution Y0 Cb Y1 Cr pairs.
+void readXfbToRam(u32 addr, u32 width, u32 height) {
+    clearCodecPicture();
+    if (!s_enabled || !s_xfb || !width || !height || (width & 1) || width > 1024 || height > 1024) return;
+    auto* dest = physPtr(addr, width * height * 2);
+    if (!dest) return;
+    fifo::drain();
+    const auto xfb = aurora::gfx::detail::xfb_at(addr & 0x3FFFFFFF);
+    if (!xfb.texture) return;
+    // The current frame may still contain the copy we need to read.
+    if (s_hasDisplayCopy) endFrame();
+    aurora::gfx::synchronize();
+    using namespace aurora::webgpu;
+    const u32 pitch = (xfb.size.width * 4 + 255) & ~255u;
+    const size_t bytes = size_t(pitch) * xfb.size.height;
+    const wgpu::BufferDescriptor desc{.label = "CPU XFB read", .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead,
+                                      .size = bytes};
+    auto buffer = g_device.CreateBuffer(&desc);
+    auto encoder = g_device.CreateCommandEncoder();
+    const wgpu::TexelCopyTextureInfo src{.texture = xfb.texture};
+    const wgpu::TexelCopyBufferInfo dst{.layout = {.bytesPerRow = pitch}, .buffer = buffer};
+    encoder.CopyTextureToBuffer(&src, &dst, &xfb.size);
+    auto commands = encoder.Finish();
+    g_queue.Submit(1, &commands);
+    const auto future = buffer.MapAsync(wgpu::MapMode::Read, 0, bytes, wgpu::CallbackMode::WaitAnyOnly,
+                                        [](wgpu::MapAsyncStatus, wgpu::StringView) {});
+    while (g_instance.WaitAny(future, 100'000'000) == wgpu::WaitStatus::TimedOut) {}
+    if (buffer.GetMapState() != wgpu::BufferMapState::Mapped) {
+        logf("gfx", "could not map XFB %08X for CPU conversion", addr);
+        return;
+    }
+    const auto* pixels = static_cast<const u8*>(buffer.GetConstMappedRange());
+    const bool bgra = xfb.format == wgpu::TextureFormat::BGRA8Unorm;
+    for (u32 y = 0; y < height; ++y) {
+        const auto* row = pixels + size_t((2 * y + 1) * xfb.size.height / (2 * height)) * pitch;
+        for (u32 x = 0; x < width; x += 2) {
+            int rs = 0, gs = 0, bs = 0;
+            for (u32 i = 0; i < 2; ++i) {
+                const auto* pixel = row + 4 * ((2 * (x + i) + 1) * xfb.size.width / (2 * width));
+                const int r = pixel[bgra ? 2 : 0], g = pixel[1], b = pixel[bgra ? 0 : 2];
+                dest[2 * i] = 16 + ((66 * r + 129 * g + 25 * b + 128) >> 8);
+                rs += r;
+                gs += g;
+                bs += b;
+            }
+            dest[1] = 128 + ((-38 * rs - 74 * gs + 112 * bs + 256) >> 9);
+            dest[3] = 128 + ((112 * rs - 94 * gs - 18 * bs + 256) >> 9);
+            dest += 4;
+        }
+    }
+    captureCodecPicture(pixels, pitch, xfb.size.width, xfb.size.height, bgra);
+    buffer.Unmap();
+    logf("gfx", "read XFB %08X (%ux%u YUYV) for CPU conversion", addr, width, height);
+}
+
+void codecSnapshotWritten(u32 addr, u32 width, u32 height, bool black) {
+    if (!s_enabled) return;
+    addr &= 0x3FFFFFFF;
+    s_codecSnapshotAddr = addr;
+    if (black) clearCodecPicture();
+    auto& pic = s_codecPicture;
+    if (!pic.pixels.empty() && width && height && width <= 1024 && height <= 1024) {
+        const u32 bytes = textureBytes(GX_TF_RGB565, width, height, 1);
+        if (const auto* guest = physPtr(addr, bytes)) {
+            const aurora::texture::TextureSourceKey key{.textureHash = XXH64(guest, bytes, 0),
+                .width = width, .height = height, .format = GX_TF_RGB565};
+            pic.registration = aurora::texture::register_replacement(key,
+                {.bytes = pic.pixels, .width = pic.width, .height = pic.height, .mipCount = 1,
+                 .gxFormat = GX_TF_RGBA8_PC, .label = "Codec background"}, {.priority = 1000});
+            logf("gfx", "Codec background %ux%u at half framebuffer resolution (guest %ux%u)",
+                 pic.width, pic.height, width, height);
+        }
+    }
+    if (s_copyDests.erase(addr)) {
+        ensureFrame();
+        if (s_inFrame) {
+            aur(GX_AURORA_DESTROY_COPY_TEX);
+            fifo::write_u64(reinterpret_cast<u64>(physPtr(addr, 1)));
+        }
+    }
+    for (auto& texture : s_tex) texture.dirty = true;
+    // Recheck texture hashes on the next bind, even within the same frame.
+    for (auto& entry : s_texInfo) {
+        entry.second.hashTb = 0;
+        entry.second.frame = ~0ull;
+    }
+    s_codecTextureId = 0;
+    if (addr && width && height && width <= 1024 && height <= 1024) {
+        s_codecSnapshotImage = (GX_TF_RGB565 << 20) | ((height - 1) << 10) | (width - 1);
+        textureIdentity(addr, s_codecSnapshotImage, false, 1, physPtr(addr, 1), s_codecTextureId, s_codecTextureVersion);
+    }
 }
 
 u32 xfbLines() { return s_xfbLines; }
@@ -2294,6 +2417,7 @@ void bridgeLoadState(state::Reader& r) {
 
 void bridgeAfterLoad() {
     if (!s_enabled) return;
+    clearCodecPicture();
     const u32 mask = s_bpMask;
     std::vector<u8> cmd;
     auto put32 = [&](u32 v) {
