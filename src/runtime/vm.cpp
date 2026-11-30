@@ -245,6 +245,21 @@ static void rwatchNote(u32 a) {
     }
 }
 
+// A VM address's host byte without a page fault: null when the page is not in memory (not in
+// the game's page table). For the codes engine and the code check (code_patch.cpp), which must
+// never run the game's pager. store: a write by the port as a store would do it - the PTE's R
+// and C bits set, so the game's pager keeps (writes back) the page - whatever its protection.
+u8* vmPeek(u32 a, bool store) {
+    if (!isVm(a) || !s_sdr1) return nullptr;
+    const u32 idx = (a - kVmStart) >> 12;
+    if (u8* p = (store ? g_vmWrite : g_vmRead)[idx]) return p + (a & 0xFFF);
+    const Walk w = walk(a);
+    if (!w.found) return nullptr;
+    if (store && (w.w1 & 0x180) != 0x180) physWr32(w.pteAddr + 4, w.w1 | 0x180);
+    u8* host = physPtr(w.w1 & 0xFFFFF000u, 0x1000);
+    return host ? host + (a & 0xFFF) : nullptr;
+}
+
 u8* vmMiss(u32 a, bool write) {
     const u32 idx = (a - kVmStart) >> 12;
     static const bool rwInit = [] {

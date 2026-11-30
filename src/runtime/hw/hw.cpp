@@ -15,6 +15,7 @@
 #include <vector>
 #include <unordered_map>
 
+#include "../code_patch.h"
 #include "../mods.h"
 #include "../achievements.h"
 #include "../runtime.h"
@@ -193,6 +194,7 @@ void onVi() {
     siPollAll();
     cardFlushAll();
     mods::codesFrame();  // Gecko / Action Replay codes and patches, like Dolphin once per field
+    codepatch::retrace();  // game code changed by them: compared, a slice every retrace
     gameStateTick();     // [state] lines (hle_game.cpp)
     if (s_discChosen.exchange(false)) startDiscChange();  // (disc 2 chosen in the menu meanwhile)
     ra::frame();         // RetroAchievements: server replies, then this frame's checks (Dolphin: once per field too)

@@ -63,8 +63,8 @@ struct Code {
     std::string notes;               // '*' lines
     std::vector<std::string> lines;  // as written ("04123456 00000000", "0x80001234:dword:0x0")
     bool enabled = false;
-    bool supported = true;           // false: it changes game code (not possible here)
-    std::string why;                 // why it is unsupported / what it does
+    bool supported = true;           // false: it uses a code type this engine does not implement
+    std::string why;                 // why it is unsupported / what it changes (the game's code)
 };
 std::string codesPath();               // codes.ini ("" in automated runs without R2_CODES)
 void codesInit();                      // load codes.ini
@@ -72,6 +72,7 @@ std::vector<Code> codesSnapshot();     // the list, for the menu
 void setCodeEnabled(size_t index, bool on);  // toggles one and saves codes.ini
 void mergeCodes(const std::vector<Code>& add);  // imported codes (replacing same kind + name); saves
 void codesFrame();                     // once per retrace: apply the enabled codes
+void codesBoot();                      // once before the game starts (no C0: nothing to run them on yet)
 // Dolphin's GameSettings sections ([Gecko], [Gecko_Enabled], [Gecko_Disabled], [ActionReplay],
 // [OnFrame], ...) merged into `out`: definitions replace those of the same kind and name; the
 // _Enabled / _Disabled lists switch codes defined in this text or earlier ones.

@@ -52,6 +52,12 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   ask first.
 - **Texture packs.** Dolphin's packs work as they are (their `GGSEA4` folder goes in `textures`
   next to the saves), and the menu can import the ones in Dolphin's folder.
+- **Mods.** Gecko and Action Replay codes as Dolphin runs them (`codes.ini` next to the saves, or
+  imported from Dolphin; MODS switches them), including codes that change the game's code: the
+  functions they change run in an interpreter, the rest stays recompiled. File mods replace the
+  disc's files without patching your disc image: each mod is a folder in `mods` next to the saves,
+  with its files laid out like the disc's (or under `files`, as Dolphin extracts a disc). Patched
+  disc images work too.
 - **Save states, fast loading and skipped intro logos.** The game starts straight at its title
   screen.
 - **RetroAchievements** (sign in through your browser, so a password manager can fill it in) and

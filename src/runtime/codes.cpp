@@ -6,18 +6,21 @@
 //   [Gecko]         Gecko codes: RAM writes, string and serial writes, 16/32-bit conditionals,
 //                   base address / pointer offset codes, repeats, gotos and subroutines, Gecko
 //                   registers, address range checks, terminators and endif/else
-// and the _Enabled / _Disabled lists of each kind. The game's code is recompiled ahead of time,
-// so codes that change instructions (Gecko C2 "insert ASM", C6 branches, writes into the game's
-// code) cannot work here; they are listed as unsupported and never run. So are codes that run
-// PowerPC code of their own (C0) and the rarer types this engine does not implement.
+// and the _Enabled / _Disabled lists of each kind, Gecko's C0 (run PowerPC code), C2 (insert
+// PowerPC code into the game's) and C6 (a branch) included. The game's code is recompiled ahead
+// of time: a function a code changes - or that the code's own PowerPC code patches - runs in the
+// interpreter instead, from the code in guest memory (code_patch.cpp). Types this engine does not
+// implement (C4, F2, F4, F6, ...) are listed as unsupported and never run.
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <set>
 
+#include "code_patch.h"
 #include "mods.h"
 #include "runtime.h"
 
@@ -28,14 +31,13 @@ std::mutex s_mutex;
 std::vector<Code> s_codes;
 
 // ---------------------------------------------------------------------------------------
-// guest memory: MEM1 and VM pages the game has mapped; never faults, ignores anything else
+// guest memory: MEM1 and VM pages in memory (writes as stores: the game's pager keeps them);
+// never faults, ignores anything else
 // ---------------------------------------------------------------------------------------
+bool isCodeAddr(u32 a);
 u8* memPtr(u32 a, bool write) {
     if (isMem1(a)) return hp(a);
-    if (isVm(a)) {
-        u8* p = (write ? g_vmWrite : g_vmRead)[(a - kVmStart) >> 12];
-        return p ? p + (a & 0xFFF) : nullptr;
-    }
+    if (isVm(a)) return vmPeek(a, write);
     return nullptr;
 }
 u32 read8(u32 a) {
@@ -45,7 +47,10 @@ u32 read8(u32 a) {
 u32 read16(u32 a) { return read8(a) << 8 | read8(a + 1); }
 u32 read32(u32 a) { return read16(a) << 16 | read16(a + 2); }
 void write8(u32 a, u32 v) {
-    if (u8* p = memPtr(a, true)) *p = u8(v);
+    u8* p = memPtr(a, true);
+    if (!p || *p == u8(v)) return;
+    *p = u8(v);
+    if (isCodeAddr(a)) codepatch::touched(a, 1);  // the game's code: that function is interpreted
 }
 void write16(u32 a, u32 v) {
     write8(a, v >> 8);
@@ -69,7 +74,7 @@ u32 asBits(float f) {
 // Where The Twin Snakes (GGSEA4) keeps code: the exception vectors, main.dol's text (the SDK and
 // the module loader) and mgso.rel's text, which the game loads into its virtual memory at
 // 0x7F008000 (code section at +0xEC). (0x80001800-0x80003000, where Dolphin puts its code
-// handler, is free memory here: writes there are data.)
+// handler, is free memory here: Gecko C0 / C2 blocks go there.)
 bool isCodeAddr(u32 a) {
     if (a >= 0xC0000000u && a < 0xC1800000u) a -= 0x40000000u;
     return (a >= 0x80000100u && a < 0x80001800u) || (a >= 0x80003100u && a < 0x80062240u) ||
@@ -306,6 +311,49 @@ u32 geckoOp(u32 w0) {
     return t < 0x40 ? (t & 0xEE) : (t & 0xFE);
 }
 
+// Gecko C0 / C2 blocks: in guest memory where Dolphin's code handler keeps its code list
+// (0x80001800-0x80003000, free memory in this game, within a branch's reach of all its code),
+// each block at an address of its own for as long as the program runs
+constexpr u32 kAsmLo = 0x80001800u, kAsmHi = 0x80003000u;
+struct AsmSlot {
+    u32 addr, bytes;
+};
+std::map<std::string, AsmSlot> s_asmSlots;
+u32 s_asmNext = kAsmLo;
+u32 asmSlot(const Code& c, u32 line, u32 bytes) {
+    const std::string key = std::to_string(int(c.kind)) + c.name + "#" + std::to_string(line);
+    auto it = s_asmSlots.find(key);
+    if (it != s_asmSlots.end() && it->second.bytes >= bytes) return it->second.addr;
+    if (s_asmNext + bytes > kAsmHi) {
+        static bool said = false;
+        if (!said) logf("mods", "code '%s': no room left for its PowerPC code (6 KiB for all codes' C0 / C2 blocks)", c.name.c_str());
+        said = true;
+        return 0;
+    }
+    const u32 a = s_asmNext;
+    s_asmNext += (bytes + 31) & ~31u;
+    s_asmSlots[key] = {a, bytes};
+    return a;
+}
+u32 branchWord(u32 from, u32 to) { return 0x48000000u | ((to - from) & 0x03FFFFFCu); }
+bool inBranchReach(u32 from, u32 to) {
+    const s32 d = s32(to - from);
+    return d >= -0x2000000 && d < 0x2000000;
+}
+// a C0 block: called like the code handler calls it, on the running thread's stack (below what
+// it uses), every register as it was afterwards
+bool s_bootPass = false;  // codesBoot: C0 blocks wait for the first retrace
+void runAsm(u32 addr) {
+    if (s_bootPass) return;
+    Ctx& c = curCtx();
+    const Ctx saved = c;
+    c.r[1] = (c.r[1] - 0x1000u) & ~0xFu;
+    c.r[15] = addr;
+    c.lr = 0;
+    interpretFunction(c, addr);
+    c = saved;
+}
+
 void runGecko(const Code& c) {
     bool ok;
     const auto L = pairs(c, ok);
@@ -498,6 +546,31 @@ void runGecko(const Code& c) {
             pushIf(cond);
             break;
         }
+        case 0xC0: case 0xC2: {  // run / insert PowerPC code (C2: at ba, C3: at po)
+            const u32 n = w1;
+            if (!exec || !n || i + n >= L.size()) break;
+            const u32 slot = asmSlot(c, i, n * 8);
+            if (!slot) break;
+            for (u32 k = 0; k < n; k++) {
+                write32(slot + 8 * k, L[i + 1 + k].first);
+                write32(slot + 8 * k + 4, L[i + 1 + k].second);
+            }
+            if (op == 0xC0) {
+                runAsm(slot);
+                break;
+            }
+            const u32 target = (((w0 >> 24) & 1) ? po : ba) + (w0 & 0x01FFFFFFu);
+            const u32 back = slot + n * 8 - 4;  // the block's last word: the branch back
+            if (!inBranchReach(back, target + 4) || !inBranchReach(target, slot)) break;
+            write32(back, branchWord(back, target + 4));
+            write32(target, branchWord(target, slot));
+            break;
+        }
+        case 0xC6: {  // a branch at ba / po + address to the value
+            const u32 target = (((w0 >> 24) & 1) ? po : ba) + (w0 & 0x01FFFFFFu);
+            if (exec && inBranchReach(target, w1)) write32(target, branchWord(target, w1));
+            break;
+        }
         case 0xE0:  // full terminator
             skip = 0;
             if (w1 >> 16) ba = w1 & 0xFFFF0000u;
@@ -520,8 +593,16 @@ void runGecko(const Code& c) {
     }
 }
 
-// what a Gecko code needs that this engine cannot do ("" = fine)
-std::string geckoProblem(const std::vector<std::pair<u32, u32>>& L) {
+const char* kChangesCode = "It changes the game's code at %08X: the functions it changes run in Twin Snakes Recomp's "
+                           "interpreter, which is slower than the recompiled code.";
+std::string changesCodeNote(u32 a) {
+    char b[200];
+    snprintf(b, sizeof b, kChangesCode, a);
+    return b;
+}
+
+// what a Gecko code needs that this engine cannot do ("" = fine); note: what it changes
+std::string geckoProblem(const std::vector<std::pair<u32, u32>>& L, std::string& note) {
     u32 ba = 0x80000000u;
     bool baKnown = true;
     for (size_t i = 0; i < L.size();) {
@@ -532,7 +613,7 @@ std::string geckoProblem(const std::vector<std::pair<u32, u32>>& L) {
         case 0x00: case 0x02: case 0x04: case 0x06: case 0x08:
             if (!usePo && baKnown) {
                 const u32 a = ba + (w0 & 0x01FFFFFFu);
-                if (isCodeAddr(a)) return "It changes the game's code at " + hex8(a) + ", which is recompiled ahead of time.";
+                if (isCodeAddr(a) && note.empty()) note = changesCodeNote(a);
             }
             break;
         case 0x20: case 0x22: case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E:
@@ -550,10 +631,12 @@ std::string geckoProblem(const std::vector<std::pair<u32, u32>>& L) {
             if (w1 >> 16) ba = w1 & 0xFFFF0000u;
             baKnown = true;
             break;
-        case 0xC2: case 0xC4: case 0xC6:
-            return "It inserts code into the game (Gecko C2 / C6), which is recompiled ahead of time.";
+        case 0xC2: case 0xC6:
+            if (note.empty()) note = changesCodeNote((baKnown ? ba : 0x80000000u) + (w0 & 0x01FFFFFFu));
+            break;
         case 0xC0:
-            return "It runs PowerPC code of its own (Gecko C0), which Twin Snakes Recomp does not support.";
+            if (note.empty()) note = "It runs PowerPC code of its own every frame (in Twin Snakes Recomp's interpreter).";
+            break;
         default: {
             char b[96];
             snprintf(b, sizeof b, "It uses Gecko code type %02X, which Twin Snakes Recomp does not support.", w0 >> 24);
@@ -565,7 +648,7 @@ std::string geckoProblem(const std::vector<std::pair<u32, u32>>& L) {
     return {};
 }
 
-std::string arProblem(const std::vector<std::pair<u32, u32>>& L) {
+std::string arProblem(const std::vector<std::pair<u32, u32>>& L, std::string& note) {
     for (size_t i = 0; i < L.size(); i++) {
         const u32 w = L[i].first, v = L[i].second;
         if (w == 0) {
@@ -575,8 +658,7 @@ std::string arProblem(const std::vector<std::pair<u32, u32>>& L) {
             continue;
         }
         const u32 type = (w >> 27) & 7, sub = (w >> 30) & 3;
-        if (type == 0 && sub != 3 && isCodeAddr(arAddr(w)))
-            return "It changes the game's code at " + hex8(arAddr(w)) + ", which is recompiled ahead of time.";
+        if (type == 0 && sub != 3 && isCodeAddr(arAddr(w)) && note.empty()) note = changesCodeNote(arAddr(w));
     }
     return {};
 }
@@ -609,11 +691,7 @@ void classifyCode(Code& c) {
                 c.why = "Unreadable patch line: " + l;
                 return;
             }
-            if (isCodeAddr(p.addr)) {
-                c.supported = false;
-                c.why = "It changes the game's code at " + hex8(p.addr) + ", which is recompiled ahead of time.";
-                return;
-            }
+            if (isCodeAddr(p.addr) && c.why.empty()) c.why = changesCodeNote(p.addr);
         }
         return;
     }
@@ -625,8 +703,10 @@ void classifyCode(Code& c) {
                                                  : "Unreadable code lines.";
         return;
     }
-    c.why = c.kind == CodeKind::Gecko ? geckoProblem(L) : arProblem(L);
-    c.supported = c.why.empty();
+    std::string note;
+    const std::string problem = c.kind == CodeKind::Gecko ? geckoProblem(L, note) : arProblem(L, note);
+    c.supported = problem.empty();
+    c.why = c.supported ? note : problem;
 }
 
 void parseCodeIni(const std::string& text, std::vector<Code>& out) {
@@ -790,9 +870,23 @@ void mergeCodes(const std::vector<Code>& add) {
     saveLocked();
 }
 
+void codesBoot() {
+    s_bootPass = true;
+    codesFrame();
+    s_bootPass = false;
+}
+
 void codesFrame() {
+    static bool inside = false;  // (a C0 block's interpreter may reach a safepoint and a retrace)
+    if (inside) return;
     std::unique_lock lk(s_mutex, std::try_to_lock);  // (never wait on the menu)
     if (!lk.owns_lock()) return;
+    inside = true;
+    bool any = false;
+    for (const auto& c : s_codes) any |= c.enabled && c.supported;
+    // codes may change the game's code, or run code that does: compared with the disc's while
+    // any is on (code_patch.cpp)
+    codepatch::setWatching(any);
     for (const auto& c : s_codes) {
         if (!c.enabled || !c.supported) continue;
         switch (c.kind) {
@@ -801,6 +895,7 @@ void codesFrame() {
         case CodeKind::Gecko: runGecko(c); break;
         }
     }
+    inside = false;
 }
 
 }  // namespace rt::mods

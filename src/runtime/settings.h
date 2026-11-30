@@ -156,6 +156,9 @@ struct Settings {
     // A folder anywhere (picked in the MODS page's folder browser) whose texture packs load too,
     // besides Twin Snakes Recomp's own textures folder: e.g. a pack unpacked in ~/Downloads. Empty: none.
     std::string texturesFolder;
+    // file mods (folders in user/mods, file_mods.cpp) switched off in the menu, '|' between names;
+    // every other folder there is on
+    std::string modsOff;
     // controls
     ButtonPrompts buttonPrompts = ButtonPrompts::Auto;  // the game's on-screen button prompts (gfx/button_icons.cpp)
     // Controller sticks (input.cpp shapeStick): a round deadzone in % of the stick's travel that
