@@ -21,6 +21,7 @@
 
 #include "runtime.h"
 #include "achievements.h"
+#include "code_patch.h"
 #include "mods.h"
 #include "savestate.h"
 #include "settings.h"
@@ -319,6 +320,7 @@ void service(Ctx&) {
         gfx::bridgeAfterLoad();
         audio::flush();
         hleAfterLoad();
+        codepatch::stateLoaded();
         ra::afterLoad();
         g_irqPending = 1;
         logf("state", "slot %d loaded", s_doneSlot);

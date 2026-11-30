@@ -51,12 +51,16 @@ u8* physPtr(u32 phys, u32 len);
 void vmFlushAll();
 void vmSetSdr1(u32 v);
 void vmAramReport();  // R2_VM_SLOTS: the game's ARAM swap slots
+// a VM address's host byte without running the game's pager (null: the page is not in memory);
+// store: as a store (sets the page's R/C bits so the pager keeps the change)
+u8* vmPeek(u32 a, bool store);
 
 // --- guest functions ------------------------------------------------------------------
 GuestFn lookupFn(u32 addr);
 GuestFn lookupOrig(u32 addr);  // translated body of a hooked function
 void tableInit();
 void interpret(Ctx& c, u32 addr);  // interp.cpp: code with no recompiled function
+void interpretFunction(Ctx& c, u32 addr);  // interp.cpp: a function, quietly (code_patch.cpp, codes)
 void profilerStart();  // profiler.cpp: R2_PROFILE=<seconds> (call on the guest's host thread)
 // profiler.cpp, always on: stall reports (no frame for 250 ms: where the game thread is) and a
 // perf line every 30 s. diagStart on the guest's host thread; diagFramePresented per frame.
@@ -128,6 +132,9 @@ bool discRead(u64 off, void* dst, u32 len);
 // is a "problem" here: the game starts from disc 1), -1 for anything else
 std::string discProblem(const std::string& path, std::string* what = nullptr, int* number = nullptr);
 std::string discFileAt(u64 off);  // "path+0xoffset" of the disc file containing off (debugging)
+// main.cpp: main.dol / a file of the disc in the drive, as stored (code_patch.cpp: the game's code)
+bool discReadDolData(std::string& out, std::string& err);
+bool discReadFileData(const std::string& path, std::string& out, std::string& err);
 // main.cpp: the two discs. The game starts from disc 1 and asks for disc 2 later; the port finds
 // disc 2 next to disc 1 and changes it without the player (hw.cpp diWantDisc).
 int discNumber();                  // the disc in the drive (0 = disc 1, 1 = disc 2)

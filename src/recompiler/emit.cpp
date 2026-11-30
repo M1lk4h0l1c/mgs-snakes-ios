@@ -774,7 +774,7 @@ bool Emitter::ps(const Function&, u32 pc, u32 w, std::string& o) const {
     return false;
 }
 
-void Emitter::function(const Function& f, std::string& o, const std::string& name) const {
+void Emitter::function(const Function& f, std::string& o, const std::string& name, size_t index) const {
     std::string body;
     bool usesJb = false;
     const bool needEntryGoto = !f.insns.empty() && f.insns.front() != f.entry;
@@ -791,7 +791,11 @@ void Emitter::function(const Function& f, std::string& o, const std::string& nam
     // A jump buffer (OSSaveContext's caller) keeps the Ctx: locals would not survive its second return.
     body = regCache_ && !usesJb ? cacheRegisters(body, decl) : stripMarkers(body);
     o += "void " + name + "(Ctx& c) {\n";
-    o += fmt("    if (g_trace) [[unlikely]] traceEnter(c, %s);\n", hex(f.entry).c_str());
+    // the function's flag (g_fnFlags, its index in the table): traced (R2_TRACE, R2_LOGFN, the
+    // watchdog) or its code changed by a mod or on the disc (code_patch.cpp) - then the runtime
+    // may run it in the interpreter instead, from the code in guest memory
+    o += fmt("    if (g_fnFlags[%zu]) [[unlikely]] {\n        if (fnEntry(c, %s, %zu)) return;\n    }\n", index,
+             hex(f.entry).c_str(), index);
     if (usesJb) o += "    JmpBuf jb;\n";
     o += decl;
     if (needEntryGoto) o += fmt("    goto L_%08X;\n", f.entry);
@@ -829,12 +833,13 @@ bool Emitter::write(const std::string& outDir, int files) {
         o.clear();
         return writeFile(outDir + fmt("/code_%03d.cpp", file++), full);
     };
-    for (auto* f : list) {
+    for (size_t index = 0; index < list.size(); index++) {
+        const Function* f = list[index];
         if (auto it = cfg_.hooks.find(f->entry); it != cfg_.hooks.end()) {
             o += "void " + fn(f->entry) + "(Ctx& c) { hle_" + it->second + "(c); }\n";
-            function(*f, o, fn(f->entry) + "_orig");
+            function(*f, o, fn(f->entry) + "_orig", index);
         } else {
-            function(*f, o, fn(f->entry));
+            function(*f, o, fn(f->entry), index);
         }
         acc += f->insns.size();
         if (acc >= per) {
@@ -852,6 +857,22 @@ bool Emitter::write(const std::string& outDir, int files) {
         t += "const FuncEntry g_funcTable[] = {\n";
         for (auto* f : list) t += fmt("    {%s, %s},\n", hex(f->entry).c_str(), fn(f->entry).c_str());
         t += "};\nconst u32 g_funcCount = sizeof(g_funcTable) / sizeof(g_funcTable[0]);\n";
+        t += fmt("u8 g_fnFlags[%zu] = {};\n", list.size());
+        // each function's code as this build translated it: the words from its first to its last
+        // instruction (FNV-1a 64 of their bytes, big-endian), in table order. The runtime compares
+        // the code the game loads, and what mods write into it, with this.
+        t += "const FuncRange g_funcRange[] = {\n";
+        for (auto* f : list) {
+            u32 lo = f->entry, hi = f->entry + 4;
+            for (u32 pc : f->insns) lo = std::min(lo, pc), hi = std::max(hi, pc + 4);
+            unsigned long long h = 0xCBF29CE484222325ull;
+            for (u32 a = lo; a < hi; a += 4) {
+                const u32 w = img_.word(a);
+                for (int k = 3; k >= 0; k--) h = (h ^ ((w >> (8 * k)) & 0xFF)) * 0x100000001B3ull;
+            }
+            t += fmt("    {%s, %s, 0x%016llXull},\n", hex(lo).c_str(), hex(hi).c_str(), h);
+        }
+        t += "};\n";
         t += "const SymName g_symNames[] = {\n";
         for (auto& [a, n] : cfg_.names) t += fmt("    {%s, \"%s\"},\n", hex(a).c_str(), n.c_str());
         t += "    {0, nullptr},\n};\n";

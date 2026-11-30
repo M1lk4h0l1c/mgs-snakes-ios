@@ -410,6 +410,12 @@ void call(Ctx& c, u32 target) {
 
 u64 g_interpCalls = 0;
 
+// a function whose code changed (code_patch.cpp) or a code's own PowerPC code (codes.cpp)
+void interpretFunction(Ctx& c, u32 addr) {
+    g_interpCalls++;
+    run(c, addr);
+}
+
 void interpret(Ctx& c, u32 addr) {
     static bool logged = false;
     static const bool interpLog = envFlag("R2_INTERP_LOG");

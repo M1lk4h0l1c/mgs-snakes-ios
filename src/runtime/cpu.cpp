@@ -8,6 +8,7 @@
 
 #include "runtime.h"
 #include "table.h"
+#include "code_patch.h"
 #include "hw/gx_fifo.h"
 #include <string>
 
@@ -164,6 +165,18 @@ void watchHost(u32 phys, u32 len, const char* who) {
          p ? u32(p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]) : 0, describeAddr(curCtx().curFn).c_str());
 }
 
+bool fnEntry(Ctx& c, u32 addr, u32 index) {
+    const u8 f = g_fnFlags[index];
+    if (f & kFnTraced) traceEnter(c, addr);
+    if (f & kFnChanged) return codepatch::runChanged(c, addr, index);
+    return false;
+}
+
+void traceFlagsApply() {
+    if (!g_trace) return;
+    for (u32 i = 0; i < g_funcCount; i++) g_fnFlags[i] |= kFnTraced;
+}
+
 void traceEnter(Ctx& c, u32 addr) {
     c.curFn = addr;
     s_ring[s_ringPos & 63] = addr;
@@ -289,7 +302,12 @@ void dcbzl(Ctx&, u32 a) {
     memset(g_base + kLockedCache + (a & (kLockedCacheSize - 1)), 0, 32);
 }
 void dcbi(Ctx&, u32) {}
-void icbi(Ctx&, u32) {}
+// The instruction cache: nothing to keep coherent, but code-installing mods invalidate the lines
+// they patched - checked at once for changed game code while mods run (code_patch.cpp).
+extern bool g_codeWatch;
+void icbi(Ctx&, u32 a) {
+    if (g_codeWatch) [[unlikely]] codepatch::touched(a & ~31u, 32);
+}
 
 // System call (PPCSync): nothing to do. Draining a partly filled gather buffer here was tried
 // for the post-menu stall and did not help; the SDK pads with NOPs (GXFlush) before syncing.

@@ -200,6 +200,8 @@ set(R2_RUNTIME_SOURCES
     src/runtime/hle_game.cpp
     src/runtime/mods.cpp
     src/runtime/codes.cpp
+    src/runtime/code_patch.cpp
+    src/runtime/file_mods.cpp
     src/runtime/card_image.cpp
     src/runtime/dolphin_import.cpp
     src/runtime/gfx/menu.cpp

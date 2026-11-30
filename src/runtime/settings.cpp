@@ -151,6 +151,7 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "custom_textures") s.customTextures = parseBool(value);
     else if (key == "prefetch_textures") s.prefetchTextures = parseBool(value);
     else if (key == "textures_folder") s.texturesFolder = value;
+    else if (key == "mods_off") s.modsOff = value;
     else if (key == "button_prompts") {
         for (int i = 0; i < int(ButtonPrompts::Count); i++)
             if (value == buttonPromptsName(ButtonPrompts(i))) s.buttonPrompts = ButtonPrompts(i);
@@ -282,7 +283,7 @@ std::string summary() {
              s.rankNoContinues, s.rank999Kills, s.rankNoRations);
     const std::string items = namesOf(s.cheatItems, cheats::kItems), weapons = namesOf(s.cheatWeapons, cheats::kWeapons);
     return std::string(b) + " cheat_items=" + (items.empty() ? "-" : items) + " cheat_weapons=" +
-           (weapons.empty() ? "-" : weapons) + c;
+           (weapons.empty() ? "-" : weapons) + c + " mods_off=" + (s.modsOff.empty() ? "-" : s.modsOff);
 }
 
 void save() {
@@ -384,6 +385,8 @@ void save() {
     fprintf(f, "prefetch_textures=%d\n", s.prefetchTextures);
     fprintf(f, "# another folder whose texture packs load too (the folder holding GGSEA4, or GGSEA4 itself); empty: none\n");
     fprintf(f, "textures_folder=%s\n", s.texturesFolder.c_str());
+    fprintf(f, "# file mods (the folders in the mods folder next to this file) switched off, | between names\n");
+    fprintf(f, "mods_off=%s\n", s.modsOff.c_str());
     fprintf(f, "# on-screen button prompts: auto (PlayStation symbols for a PlayStation controller, else Xbox), xbox, playstation, gamecube\n");
     fprintf(f, "button_prompts=%s\n", buttonPromptsName(s.buttonPrompts));
     fprintf(f, "# controller sticks: a round deadzone in %% of the travel (0-50, both sticks), the control stick's sensitivity in %% (25-200)\n");

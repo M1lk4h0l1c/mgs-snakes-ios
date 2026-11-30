@@ -17,7 +17,7 @@ private:
     // first (not right after a call, whose results are in the Ctx: see function())
     std::string ret(const Function& f, bool flush = true) const;
     static std::string cacheRegisters(const std::string& body, std::string& decl);
-    void function(const Function& f, std::string& o, const std::string& name) const;
+    void function(const Function& f, std::string& o, const std::string& name, size_t index) const;
     bool insn(const Function& f, u32 pc, u32 w, std::string& o, bool& usesJb) const;
     bool op31(u32 pc, u32 w, std::string& o) const;
     bool fp59(u32 w, std::string& o) const;

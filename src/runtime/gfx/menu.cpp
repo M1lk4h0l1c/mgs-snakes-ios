@@ -50,6 +50,7 @@
 
 #include "../hotkeys.h"
 #include "../hw/musyx_dsp.h"
+#include "../file_mods.h"
 #include "../mods.h"
 #include "../achievements.h"
 #include "../cpu_speed.h"
@@ -2514,6 +2515,37 @@ void pageMods(settings::Settings& s) {
         openFolder(dir);
     }
 
+    heading("FILE MODS");
+    {
+        filemods::refresh();  // (before the game starts: folders added since)
+        const auto fm = filemods::list();
+        if (fm.empty())
+            ImGui::TextDisabled("None yet: put a mod's folder in the mods folder (Open, below).");
+        for (size_t i = 0; i < fm.size(); i++) {
+            const filemods::Mod& m = fm[i];
+            ImGui::PushID(int(20000 + i));
+            std::string help = std::to_string(m.files) + (m.files == 1 ? " file" : " files") + " (" + gigabytes(m.bytes) + ")";
+            if (m.replacing) help += ", " + std::to_string(m.replacing) + " of them in place of the disc's";
+            help += ". In the mods folder: " + m.name + ".";
+            if (filemods::changedSinceStart() || !s_launcher) help += " Switching it takes effect the next time the game starts.";
+            bool v = m.on;
+            if (toggleRow(m.name.c_str(), v, help.c_str())) filemods::setOn(m.name, v);
+            ImGui::PopID();
+        }
+        if (filemods::changedSinceStart())
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAmber), "Restart the game to play with the mods as switched.");
+        if (buttonRow("Mods folder", "OPEN",
+                      "Opens the mods folder. Each mod is a folder in it holding files laid out like the disc's (audio, shared, "
+                      "...; or under files, as Dolphin extracts a disc), which the game loads in place of the disc's. "
+                      "Mods earlier in the alphabet win when two have the same file.")) {
+            const std::string dir = filemods::modsDir();
+            std::error_code ec;
+            std::filesystem::create_directories(u8path(dir), ec);
+            if (ec) logf("menu", "cannot create %s: %s", dir.c_str(), ec.message().c_str());
+            openFolder(dir);
+        }
+    }
+
     heading("CODES");
     const auto list = mods::codesSnapshot();
     if (list.empty())
@@ -2525,6 +2557,10 @@ void pageMods(settings::Settings& s) {
         std::string help = std::string(kinds[int(c.kind)]) + (c.creator.empty() ? "" : " by " + c.creator) +
                            (c.notes.empty() ? "." : ": " + c.notes);
         if (c.supported) {
+            if (!c.why.empty()) {  // (it changes the game's code: interpreted)
+                if (help.back() != '.' && help.back() != '!' && help.back() != '?') help += '.';
+                help += " " + c.why;
+            }
             bool v = c.enabled;
             if (toggleRow(c.name.c_str(), v, help.c_str())) mods::setCodeEnabled(i, v);
         } else {

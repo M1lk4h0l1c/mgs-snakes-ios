@@ -41,10 +41,12 @@ struct Press {
     u32 button;  // GameCube buttons; kStick* / kTrig* above them
     u8 value = 0;  // kTrig*: the analog trigger value
 };
-// script names SUP / SDOWN / SLEFT / SRIGHT: the main stick pushed fully that way; LT<n> / RT<n>:
-// the left / right trigger's analog value n (0-255) without the digital L / R press
+// script names SUP / SDOWN / SLEFT / SRIGHT: the main stick pushed fully that way; CUP / CDOWN /
+// CLEFT / CRIGHT: the C-stick; LT<n> / RT<n>: the left / right trigger's analog value n (0-255)
+// without the digital L / R press
 constexpr u32 kStickUp = 1u << 16, kStickDown = 1u << 17, kStickLeft = 1u << 18, kStickRight = 1u << 19;
 constexpr u32 kTrigL = 1u << 20, kTrigR = 1u << 21;
+constexpr u32 kCUp = 1u << 22, kCDown = 1u << 23, kCLeft = 1u << 24, kCRight = 1u << 25;
 std::vector<Press> s_script;
 u64 s_vblank = 0;
 
@@ -55,7 +57,8 @@ void parseScript(const char* s) {
     } names[] = {{"LEFT", 0x0001},      {"RIGHT", 0x0002},     {"DOWN", 0x0004},      {"UP", 0x0008},
                  {"Z", 0x0010},         {"R", 0x0020},         {"L", 0x0040},         {"A", 0x0100},
                  {"B", 0x0200},         {"X", 0x0400},         {"Y", 0x0800},         {"START", 0x1000},
-                 {"SUP", kStickUp},     {"SDOWN", kStickDown}, {"SLEFT", kStickLeft}, {"SRIGHT", kStickRight}};
+                 {"SUP", kStickUp},     {"SDOWN", kStickDown}, {"SLEFT", kStickLeft}, {"SRIGHT", kStickRight},
+                 {"CUP", kCUp},         {"CDOWN", kCDown},     {"CLEFT", kCLeft},     {"CRIGHT", kCRight}};
     while (*s) {
         char* end;
         const u64 start = strtoull(s, &end, 10);
@@ -1151,6 +1154,10 @@ void poll() {
         if (scripted & kStickDown) st[0].stickY = flipY ? 127 : -127;
         if (scripted & kStickLeft) st[0].stickX = -127;
         if (scripted & kStickRight) st[0].stickX = 127;
+        if (scripted & kCUp) st[0].substickY = 127;
+        if (scripted & kCDown) st[0].substickY = -127;
+        if (scripted & kCLeft) st[0].substickX = -127;
+        if (scripted & kCRight) st[0].substickX = 127;
     }
     if (s_holdStart) {
         if (st[0].err != PAD_ERR_NONE) {

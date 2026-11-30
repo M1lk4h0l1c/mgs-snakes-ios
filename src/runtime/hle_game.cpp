@@ -5,6 +5,7 @@
 // Rogue Leader (frame delta at high frame rates, cutscene skip, widescreen cameras and culling,
 // HUD anchoring, cheats) are found again here one by one; Red Two's hle_game.cpp shows what each
 // needed there.
+#include "code_patch.h"
 #include "runtime.h"
 #include "achievements.h"
 #include "cheat_list.h"
@@ -40,16 +41,13 @@ void hle_OSLink(Ctx& c) {
     const u32 id = rd32(module), bssSize = rd32(module + 0x20);
     logf("boot", "OSLink: module %u at %08X, bss %08X (%u bytes)", id, module, bss, bssSize);
     bool linked = false;
-    for (const RelModule* m = g_relModules; m->path; m++) {
-        if (m->addr != module) continue;
-        linked = true;
-        if (m->bss != bss)
-            fatal("the game module %s got its bss at %08X, but this build linked it for %08X: the recompiled code "
-                  "would not match it (config/GGSEA4/layout.txt)",
-                  m->path, bss, m->bss);
-    }
+    for (const RelModule* m = g_relModules; m->path; m++)
+        linked |= m->addr == module;
     if (!linked) logf("boot", "module %u at %08X is not recompiled: it runs in the interpreter", id, module);
     orig(c);
+    // a bss elsewhere than the build linked it for (the heap differs, or a patched disc's module
+    // is another size): the code that uses it runs in the interpreter (layout.txt has the address)
+    codepatch::moduleLinked(module, bss);
 }
 
 std::string stageName(const char* sym);

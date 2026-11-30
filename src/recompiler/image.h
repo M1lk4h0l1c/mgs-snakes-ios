@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../common/disc_image.h"
+#include "../common/rel_link.h"
 
 struct Section {
     std::string name;
@@ -152,117 +153,27 @@ struct Image {
     }
 
     bool addRel(const std::string& name, uint32_t moduleAddr, uint32_t bssAddr, std::string& err) {
-        std::vector<uint8_t> rel;
-        if (!readModule(name, rel, err)) return false;
-        relHashes.push_back(fnv1a64(rel.data(), rel.size()));
-        auto rd = [&](size_t o) -> uint32_t {
-            if (o + 4 > rel.size()) return 0;
-            return uint32_t(rel[o]) << 24 | uint32_t(rel[o + 1]) << 16 | uint32_t(rel[o + 2]) << 8 | rel[o + 3];
-        };
-        auto rd16 = [&](size_t o) -> uint32_t { return o + 2 > rel.size() ? 0 : uint32_t(rel[o]) << 8 | rel[o + 1]; };
-        if (rel.size() < 0x40) {
-            err = name + " is too short for a module";
-            return false;
-        }
-        const uint32_t id = rd(0x00), numSections = rd(0x0C), secInfo = rd(0x10), version = rd(0x1C);
-        const uint32_t impOff = rd(0x28), impSize = rd(0x2C);
-        if (version < 1 || version > 3 || numSections == 0 || numSections > 64 || secInfo + numSections * 8 > rel.size()) {
-            err = name + ": not a module this recompiler knows (version " + std::to_string(version) + ")";
-            return false;
-        }
-        // section addresses as linked: data in the file goes to module + offset, the bss
-        // section (no file data) to bssAddr
-        std::vector<uint32_t> secAddr(numSections, 0), secOff(numSections, 0), secSize(numSections, 0);
-        std::vector<bool> secExec(numSections, false);
-        for (uint32_t i = 0; i < numSections; i++) {
-            const uint32_t off = rd(secInfo + i * 8), size = rd(secInfo + i * 8 + 4);
-            secSize[i] = size;
-            secExec[i] = off & 1;
-            secOff[i] = off & ~1u;
-            if (!size) continue;
-            if (secOff[i]) {
-                if (uint64_t(secOff[i]) + size > rel.size()) {
-                    err = name + ": section " + std::to_string(i) + " runs past the end of the file";
-                    return false;
-                }
-                secAddr[i] = moduleAddr + secOff[i];
-            } else {
-                secAddr[i] = bssAddr;
-            }
-        }
-        // apply the relocations to our copy (only bytes of sections that are in the file)
-        auto patch = [&](uint32_t sec, uint32_t offInSec, int type, uint32_t value, uint32_t where) -> bool {
-            if (sec >= numSections || !secOff[sec]) return true;  // bss: nothing stored yet
-            const size_t o = size_t(secOff[sec]) + offInSec;
-            const uint32_t width = type >= 3 && type <= 6 ? 2 : 4;
-            if (type != 0 && (uint64_t(offInSec) + width > secSize[sec] || o + width > rel.size())) return false;
-            auto w32 = [&](uint32_t v) {
-                rel[o] = uint8_t(v >> 24), rel[o + 1] = uint8_t(v >> 16), rel[o + 2] = uint8_t(v >> 8), rel[o + 3] = uint8_t(v);
-            };
-            auto w16 = [&](uint32_t v) { rel[o] = uint8_t(v >> 8), rel[o + 1] = uint8_t(v); };
-            switch (type) {
-            case 0: break;                                                                   // R_PPC_NONE
-            case 1: w32(value); break;                                                      // ADDR32
-            case 2: w32((rd(o) & 0xFC000003u) | (value & 0x03FFFFFCu)); break;              // ADDR24
-            case 3: case 4: w16(value & 0xFFFF); break;                                     // ADDR16, ADDR16_LO
-            case 5: w16(value >> 16); break;                                                // ADDR16_HI
-            case 6: w16(((value >> 16) + ((value & 0x8000) ? 1 : 0)) & 0xFFFF); break;      // ADDR16_HA
-            case 10: w32((rd(o) & 0xFC000003u) | ((value - where) & 0x03FFFFFCu)); break;   // REL24
-            case 11: w32((rd(o) & 0xFFFF0003u) | ((value - where) & 0x0000FFFCu)); break;   // REL14
-            default: return false;
-            }
-            return true;
-        };
-        for (uint32_t i = 0; i + 8 <= impSize; i += 8) {
-            const uint32_t impId = rd(impOff + i), relocs = rd(impOff + i + 4);
-            uint32_t sec = 0, off = 0;
-            for (size_t p = relocs; p + 8 <= rel.size(); p += 8) {
-                const uint32_t delta = rd16(p), type = rel[p + 2], symSec = rel[p + 3], addend = rd(p + 4);
-                off += delta;
-                if (type == 203) break;                       // R_DOLPHIN_END
-                if (type == 201) continue;                    // R_DOLPHIN_NOP (a long skip)
-                if (type == 202) {                            // R_DOLPHIN_SECTION
-                    sec = symSec;
-                    off = 0;
-                    continue;
-                }
-                uint32_t value;
-                if (impId == 0) value = addend;  // main.dol: absolute
-                else if (impId == id && symSec < numSections) value = secAddr[symSec] + addend;
-                else {
-                    err = name + ": relocation against module " + std::to_string(impId) + ", which is not linked here";
-                    return false;
-                }
-                if (sec >= numSections) {
-                    err = name + ": relocation in a section that does not exist";
-                    return false;
-                }
-                if (!patch(sec, off, int(type), value, secAddr[sec] + off)) {
-                    err = name + ": relocation type " + std::to_string(type) + " is not supported";
-                    return false;
-                }
-            }
-        }
+        std::vector<uint8_t> file;
+        if (!readModule(name, file, err)) return false;
+        relHashes.push_back(fnv1a64(file.data(), file.size()));
+        rel::Linked linked;
+        if (!rel::link(file, moduleAddr, bssAddr, linked, err, name)) return false;
         // the module's sections join the image (its bytes appended to the file)
-        const uint32_t base = uint32_t(file.size());
-        file.insert(file.end(), rel.begin(), rel.end());
-        for (uint32_t i = 0; i < numSections; i++) {
-            if (!secSize[i] || !secOff[i]) continue;
+        const uint32_t base = uint32_t(this->file.size());
+        this->file.insert(this->file.end(), file.begin(), file.end());
+        for (const auto& ls : linked.sections) {
+            if (!ls.fileOff) continue;
             Section s;
-            s.fileOff = base + secOff[i];
-            s.addr = secAddr[i];
-            s.size = secSize[i];
-            s.text = secExec[i];
-            s.name = std::string("R") + std::to_string(i);
+            s.fileOff = base + ls.fileOff;
+            s.addr = ls.addr;
+            s.size = ls.size;
+            s.text = ls.exec;
+            s.name = std::string("R") + std::to_string(ls.index);
             sections.push_back(s);
         }
-        // prolog, epilog, unresolved: section index (u8) + offset (u32) each
-        for (int k = 0; k < 3; k++) {
-            const uint32_t sec = rel[0x30 + k], off = rd(0x34 + 4 * k);
-            if (sec && sec < numSections && secOff[sec] && secExec[sec]) moreEntries.push_back(secAddr[sec] + off);
-        }
-        fprintf(stderr, "module %s (id %u): %u sections linked at %08X, bss at %08X (%u bytes)\n", name.c_str(), id,
-                numSections, moduleAddr, bssAddr, rd(0x20));
+        moreEntries.insert(moreEntries.end(), linked.entries.begin(), linked.entries.end());
+        fprintf(stderr, "module %s (id %u): linked at %08X, bss at %08X (%u bytes)\n", name.c_str(), linked.id, moduleAddr,
+                bssAddr, linked.bssSize);
         return true;
     }
 
