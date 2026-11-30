@@ -1325,6 +1325,9 @@ void pageDisplay(settings::Settings& s) {
     if (toggleRow("Fill menu backgrounds", s.tileMenus,
                   "Widescreen: the menus' panel backgrounds repeat into the sides of the screen."))
         s_changed = true;
+    if (toggleRow("CRT gamma correction", s.colorCorrection,
+                  "Adjusts gamma and color levels to more closely match how the game would have been seen on a CRT TV."))
+        s_changed = s_display = true;
     if (toggleRow("Dither pattern", s.gameDither,
                   "The game blends a dither pattern over the picture, made for the GameCube's 640x480. At higher "
                   "resolutions it shows as a grid over smooth gradients. Off, like Dolphin's \"Disable Dithering\" code."))
@@ -3621,6 +3624,7 @@ void applyDisplaySettings() {
     applyDisplayAspect();
     AuroraSetUberShaders(uberShaderMode());
     AuroraSetForcedAnisotropy(u16(s.anisotropy));  // (Aurora patch 0030)
+    AuroraSetColorCorrection(s.colorCorrection);
     applyLetterboxFill();
     if (SDL_Window* w = aurora_get_window()) {
         const bool full = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;

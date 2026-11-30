@@ -1,0 +1,127 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+index 1940d5f..23ae95f 100644
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -231,6 +231,9 @@ void AuroraSetDisplayAspect(float aspect);
+  */
+ void AuroraSetLetterboxFill(bool fill);
+ 
++/** Apply CRT gamma correction. */
++void AuroraSetColorCorrection(bool enabled);
++
+ /**
+  * The VI's horizontal scaler: a composed XFB is presented this much wider than its pixels
+  * (the display width over the frame buffer's, e.g. 640 / 512 = 1.25 for a game that renders
+diff --git a/lib/dolphin/gx/GXAurora.cpp b/lib/dolphin/gx/GXAurora.cpp
+index ca0529b..e92ce5a 100644
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -50,6 +50,11 @@ void AuroraSetLetterboxFill(bool fill) {
+   g_gxState.letterboxFill = fill;
+ }
+ 
++void AuroraSetColorCorrection(bool enabled) {
++  aurora::gx::fifo::drain();
++  g_gxState.colorCorrection = enabled;
++}
++
+ void AuroraSetXfbScaleX(float scale) {
+   aurora::gx::fifo::drain();
+   g_gxState.xfbScaleX = std::isfinite(scale) && scale > 0.f ? scale : 1.f;
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index a62bc0d..b055176 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -612,7 +612,8 @@ const webgpu::TextureWithSampler& acquire_xfb(uint32_t width, uint32_t height, w
+ }
+ 
+ present::Request record_present(present::TargetSnapshot target, webgpu::TextureWithSampler source,
+-                                bool resample = true, float contentScaleY = 1.f, float contentScaleX = 1.f) {
++                                bool resample = true, float contentScaleY = 1.f, float contentScaleX = 1.f,
++                                bool colorCorrection = false) {
+   auto& frame = current_frame_packet();
+   // contentScaleY: present the source this much taller than its pixels (letterbox fill);
+   // contentScaleX: this much wider (the VI's horizontal scaler)
+@@ -648,7 +649,9 @@ present::Request record_present(present::TargetSnapshot target, webgpu::TextureW
+     source.sampler = destination.sampler;
+   }
+ 
+-  const auto uniform = push_uniform(webgpu::resample_uniform(width, height));
++  auto params = webgpu::resample_uniform(width, height);
++  params.colorCorrection = colorCorrection;
++  const auto uniform = push_uniform(params);
+   const auto taskIndex = static_cast<uint32_t>(frame.resampleTasks.size());
+   frame.resampleTasks.push_back({
+       .source = std::move(source),
+@@ -731,7 +734,7 @@ void record_xfb_present(imgui::DrawData drawData, wgpu::BindGroup rmlBindGroup,
+   // The VI's horizontal scaler stretches a narrower frame buffer to the display's width (a game
+   // rendering 512 pixels wide is shown 640 wide)
+   const float scaleX = g_xfb.view ? gxs.xfbScaleX : 1.f;
+-  auto request = record_present(efb.xfb, xfb_present_source(), resample, scaleY, scaleX);
++  auto request = record_present(efb.xfb, xfb_present_source(), resample, scaleY, scaleX, gxs.colorCorrection);
+   request.primary = true;
+   request.imguiDrawData = std::move(drawData);
+   request.rmlBindGroup = std::move(rmlBindGroup);
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+index 11e403d..99ccfcc 100644
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -419,6 +419,7 @@ struct GXState {
+   // Widescreen: letterboxed frames (XFB much shorter than the logical frame buffer, e.g. 304
+   // lines for cutscenes) are presented stretched to the full height, their draws compensated.
+   bool letterboxFill = false;
++  bool colorCorrection = false;
+   // The VI's horizontal scaler (AuroraSetXfbScaleX): composed XFBs are presented this much wider
+   float xfbScaleX = 1.f;
+   bool zFreeze = false;
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 97f886f..8369d4e 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -90,6 +90,7 @@ struct Uniforms {
+     sampler_mode: u32,
+     frame_width: f32,
+     frame_height: f32,
++    color_correction: u32,
+ };
+ 
+ struct VertexOutput {
+@@ -169,12 +170,25 @@ fn sample_area(frag_position: vec4<f32>) -> vec4<f32> {
+ 
+ // END AREA SAMPLER REGION
+ 
++fn apply_color_correction(rgb: vec3<f32>) -> vec3<f32> {
++    let weights = vec3<f32>(0.212656, 0.715158, 0.072186);
++    let saturation = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
++    let vibrant = mix(vec3<f32>(dot(weights, rgb)), rgb, 1.0 + 0.15 * (1.0 - saturation));
++    let luma = dot(weights, vibrant);
++    let chroma = vibrant - vec3<f32>(luma);
++    let curve = luma * luma * luma * (luma * (luma * 6.0 - 15.0) + 10.0);
++    return vec3<f32>(mix(luma, curve, 0.225)) + chroma;
++}
++
+ @fragment
+ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+     var color = textureSample(t, s, in.uv);
+     if (uniforms.sampler_mode == 1u) {
+         color = sample_area(in.position);
+     }
++    if (uniforms.color_correction != 0u) {
++        return vec4(apply_color_correction(color.rgb), 1.0);
++    }
+     return vec4(color.rgb, 1.0);
+ }
+ )"sv;
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index 62d4040..dd82150 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -74,7 +74,7 @@ struct ResampleUniformBlock {
+   uint32_t samplerMode = 0;
+   float frameWidth = 0.f;
+   float frameHeight = 0.f;
+-  uint32_t padding = 0;
++  uint32_t colorCorrection = 0;
+ };
+ ResampleUniformBlock resample_uniform(uint32_t width, uint32_t height) noexcept;
+ void resample(const wgpu::CommandEncoder& encoder, const TextureWithSampler& source,
