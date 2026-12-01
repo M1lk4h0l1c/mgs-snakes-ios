@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,6 +44,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "../../../extern/aurora/lib/dolphin/vi/vi_internal.hpp"
 #include "../../../extern/aurora/lib/gx/fifo.hpp"
 
 #ifdef _WIN32
@@ -893,13 +895,14 @@ void dumpCommand(const u8* p, u32 len) {
 }
 
 // --- scissor box offset ------------------------------------------------------------------
-// GXSetScissorBoxOffset moves rendering in the EFB (EFB = screen - offset). Aurora only moves
-// its scissor, so while an offset is active the bridge re-sends the projection with the same
-// shift folded into its translation terms (the viewport itself must stay inside the target).
+// The GX scissor box offset translates both the scissor and the viewport.
 u32 s_xfVp[6] = {};    // XF 0x101A..0x101F: viewport scale x/y/z, origin x/y/z
+u8 s_viewportWords = 0;
 u32 s_xfProj[7] = {};  // XF 0x1020..0x1026: projection p0..p5, type
-bool s_projKnown = false;
+u8 s_projectionWords = 0;
+bool projectionKnown() { return s_projectionWords == 0x7F; }
 s32 s_boxOffX = 0, s_boxOffY = 0;
+float s_projShiftX = 0.f, s_projShiftY = 0.f;
 
 float asFloat(u32 b) {
     float f;
@@ -931,10 +934,39 @@ void sendScissor() {
     bpFull(0x21000000u | (rt << 12) | bm);
 }
 
+void sendViewport() {
+    if (s_viewportWords != 0x3F) return;
+    const auto [width, height] = aurora::vi::configured_fb_size();
+    // Keep the viewport inside the target and carry any remaining translation in the projection.
+    auto translate = [](u32 origin, float scale, s32 offset, u32 extent, bool mirrored, float& shift) {
+        shift = 0.f;
+        const float center = asFloat(origin) - 340.f;
+        if (!offset || !std::isfinite(center) || !std::isfinite(scale) || scale == 0.f) return origin;
+        const float half = std::abs(scale);
+        if (mirrored || 2.f * half > float(extent)) {
+            shift = -float(offset) / scale;
+            return origin;
+        }
+        const float desired = center - float(offset);
+        const float actual = std::clamp(desired, half, float(extent) - half);
+        shift = (desired - actual) / scale;
+        return asBits(actual + 340.f);
+    };
+    const float sx = asFloat(s_xfVp[0]), sy = asFloat(s_xfVp[1]);
+    const u32 x = translate(s_xfVp[3], sx, s_boxOffX, width, sx < 0.f, s_projShiftX);
+    const u32 y = translate(s_xfVp[4], sy, s_boxOffY, height, sy > 0.f, s_projShiftY);
+    fifo::write_u8(0x10);
+    fifo::write_u32((5u << 16) | 0x101A);
+    for (u32 i = 0; i < 3; i++) fifo::write_u32(s_xfVp[i]);
+    fifo::write_u32(x);
+    fifo::write_u32(y);
+    fifo::write_u32(s_xfVp[5]);
+}
+
 // shiftX: orthographic draws moved by that much (NDC); mirror: orthographic draws reflected
 // about x = axis (NDC): x' = 2 axis - x.
 void sendProjection(float shiftX = 0.f, bool mirror = false, float axis = 0.f) {
-    if (!s_projKnown) return;
+    if (!projectionKnown()) return;
     u32 pr[7];
     memcpy(pr, s_xfProj, sizeof pr);
     if (shiftX != 0.f && pr[6] != 0) pr[1] = asBits(asFloat(pr[1]) + shiftX);  // orthographic: NDC
@@ -942,20 +974,10 @@ void sendProjection(float shiftX = 0.f, bool mirror = false, float axis = 0.f) {
         pr[0] = asBits(-asFloat(pr[0]));
         pr[1] = asBits(2.f * axis - asFloat(pr[1]));
     }
-    if (s_boxOffX || s_boxOffY) {
-        // screen = ndc * scale + origin: moving the screen by -off moves ndc by -off / scale.
-        // Perspective: ndc = clip / w with w = -z, so the shift enters p1/p3 negated;
-        // orthographic: w = 1 and it adds directly.
-        const float sx = asFloat(s_xfVp[0]), sy = asFloat(s_xfVp[1]);
-        const float dx = sx != 0.f ? -float(s_boxOffX) / sx : 0.f;
-        const float dy = sy != 0.f ? -float(s_boxOffY) / sy : 0.f;
+    if (s_projShiftX || s_projShiftY) {
         const bool ortho = pr[6] != 0;
-        pr[1] = asBits(asFloat(pr[1]) + (ortho ? dx : -dx));
-        pr[3] = asBits(asFloat(pr[3]) + (ortho ? dy : -dy));
-        if (s_copyLog)
-            logf("gfx", "box offset %d,%d: %s projection p1 %g -> %g, p3 %g -> %g (viewport scale %g %g)", s_boxOffX,
-                 s_boxOffY, ortho ? "ortho" : "persp", asFloat(s_xfProj[1]), asFloat(pr[1]), asFloat(s_xfProj[3]),
-                 asFloat(pr[3]), sx, sy);
+        pr[1] = asBits(asFloat(pr[1]) + (ortho ? s_projShiftX : -s_projShiftX));
+        pr[3] = asBits(asFloat(pr[3]) + (ortho ? s_projShiftY : -s_projShiftY));
     }
     fifo::write_u8(0x10);
     fifo::write_u32((6u << 16) | 0x1020);
@@ -1068,7 +1090,7 @@ void pushScopeOuter(u8* q) {
 constexpr u32 kRingQuadsMin = 16;  // ring quads in one pass: the crawl view (it draws 64)
 
 void screenSpace2D() {
-    const bool ortho = s_projKnown && s_xfProj[6] != 0;
+    const bool ortho = projectionKnown() && s_xfProj[6] != 0;
     const u8 want = !ortho ? 0
                     : s_scopeDraw ? 2
                     : ((s_screenSpaceWindow && asFloat(s_xfProj[0]) != 1.f) || s_ringDraw) ? 1
@@ -1099,12 +1121,8 @@ bool s_fillWindow = false, s_fillSent = false;
 float s_fillShiftX = 0.f, s_fillShiftY = 0.f;
 
 void fillScreen() {
-    float dx = 0.f, dy = 0.f;
-    if (s_fillWindow && (s_boxOffX || s_boxOffY)) {
-        const float sx = asFloat(s_xfVp[0]), sy = asFloat(s_xfVp[1]);
-        dx = sx != 0.f ? -float(s_boxOffX) / sx : 0.f;
-        dy = sy != 0.f ? -float(s_boxOffY) / sy : 0.f;
-    }
+    const float dx = s_fillWindow ? s_projShiftX : 0.f;
+    const float dy = s_fillWindow ? s_projShiftY : 0.f;
     if (s_fillWindow == s_fillSent && dx == s_fillShiftX && dy == s_fillShiftY) return;
     s_fillSent = s_fillWindow;
     s_fillShiftX = dx;
@@ -1159,7 +1177,7 @@ bool skipDraw(u8 op) {
     static const std::vector<SkipRule> rules = parseSkipRules();
     const u32 draw = s_frameDraws++;
     s_efbFresh = false;
-    if (s_projKnown && s_xfProj[6] == 0) s_frameWorldDraws++;
+    if (projectionKnown() && s_xfProj[6] == 0) s_frameWorldDraws++;
     static u64 announced = ~0ull;
     for (size_t i = 0; i < rules.size(); i++) {
         const SkipRule& r = rules[i];
@@ -1223,7 +1241,7 @@ int tileCopies() {
 
 // a candidate: orthographic, textured from map 0 with a CMPR texture of tile size
 bool tileCandidate(u64& key) {
-    if (!s_projKnown || s_xfProj[6] == 0) return false;
+    if (!projectionKnown() || s_xfProj[6] == 0) return false;
     if ((s_vcdHi & 3) == 0 || (s_bp[0x00] & 0xF) == 0) return false;  // no texture coordinates / texgens
     const u32 img = s_bp[0x88];
     if (((img >> 20) & 0xF) != 0xE) return false;  // CMPR
@@ -1454,7 +1472,7 @@ float s_wingOffset = 0.f;  // fuselage center - wing center (NDC)
 // matrix and projection. Plain formats only: no per-vertex matrix index.
 bool drawExtentX(const u8* p, u32 len, float& minX, float& maxX) {
     const u32 fmt = p[0] & 7, count = be16(p + 1);
-    if (!count || !s_projKnown || (s_vcdLo & 1)) return false;
+    if (!count || !projectionKnown() || (s_vcdLo & 1)) return false;
     const u32 vs = (len - 3) / count;
     const u32 A = s_vatA[fmt];
     const u32 posType = (s_vcdLo >> 9) & 3, compType = (A >> 1) & 7, comps = (A & 1) ? 3 : 2;
@@ -1501,7 +1519,7 @@ bool drawExtentX(const u8* p, u32 len, float& minX, float& maxX) {
 
 // the draw at p (already sent once): a wing gets its mirror image
 void xwingDraw(const u8* p, u32 len) {
-    if (!s_menuTiling || !s_projKnown || s_xfProj[6] == 0) return;
+    if (!s_menuTiling || !projectionKnown() || s_xfProj[6] == 0) return;
     const u32 img = s_bp[0x88];
     if (((img >> 20) & 0xF) != 0xE) return;  // CMPR
     const u32 w = (img & 0x3FF) + 1, h = ((img >> 10) & 0x3FF) + 1;
@@ -1541,7 +1559,7 @@ void xwingDraw(const u8* p, u32 len) {
 // border). They do not overlap the card, so a fading card blends the same everywhere; where the
 // view does not reach past the card they lie off-screen.
 void cardFill(const u8* p, u32 len) {
-    if (p[0] != 0x80 || be16(p + 1) != 4 || !s_projKnown || s_xfProj[6] != 0) return;  // one perspective quad
+    if (p[0] != 0x80 || be16(p + 1) != 4 || !projectionKnown() || s_xfProj[6] != 0) return;  // one perspective quad
     const u32 lo = s_vcdLo, hi = s_vcdHi, fmt = p[0] & 7, A = s_vatA[fmt];
     if (lo & 0x1FF) return;                    // per-vertex matrix indices
     if (((lo >> 9) & 3) != 1 || ((A >> 1) & 7) != 4 || !(A & 1)) return;  // direct f32 xyz positions
@@ -1821,7 +1839,7 @@ void onCommand(const u8* p, u32 len) {
             // by 2 * a 9-bit signed field (its GXSetScissorBoxOffset writes (offset - 342) / 2),
             // which cannot hold this game's offsets (the bottom-half pass uses 238). So Aurora
             // always gets the fixed bias (-340) and the bridge applies the offset itself: to the
-            // scissor box and, through the projection, to the geometry.
+            // scissor box and viewport.
             const s32 offX = s32(2 * (v & 0x3FF)) - 340, offY = s32(2 * ((v >> 10) & 0x3FF)) - 340;
             if (offX != s_boxOffX || offY != s_boxOffY || !s_boxBiasSent) {
                 s_boxOffX = offX;
@@ -1830,6 +1848,7 @@ void onCommand(const u8* p, u32 len) {
                 const u32 f = (0u - 170u) & 0x3FF;
                 bpFull(0x59000000u | (f << 10) | f);
                 sendScissor();
+                sendViewport();
                 sendProjection();
             }
             return;
@@ -1951,7 +1970,8 @@ void onCommand(const u8* p, u32 len) {
     case 0x10: {  // XF register load: shadow the viewport and projection (scissor box offset)
         const u32 hdr = be32(p + 1);
         const u32 addr = hdr & 0xFFFF, cnt = (len - 5) / 4;
-        bool touched = false;
+        const bool viewport = addr < 0x1020 && addr + cnt > 0x101A;
+        const bool projection = addr < 0x1027 && addr + cnt > 0x1020;
         if (addr < kXfShadow) s_xfBlock[addr] = std::max(s_xfBlock[addr], u16(cnt));  // (the longest: it covers most)
         for (u32 i = 0; i < cnt; i++) {
             const u32 a = addr + i, w = be32(p + 5 + 4 * i);
@@ -1960,15 +1980,21 @@ void onCommand(const u8* p, u32 len) {
                 memcpy(&s_xfMtx[a], &w, 4);
             } else if (a >= 0x101A && a <= 0x101F) {
                 s_xfVp[a - 0x101A] = w;
-                touched = true;
+                s_viewportWords |= u8(1u << (a - 0x101A));
             } else if (a >= 0x1020 && a <= 0x1026) {
                 s_xfProj[a - 0x1020] = w;
-                s_projKnown = true;
-                touched = true;
+                s_projectionWords |= u8(1u << (a - 0x1020));
             }
         }
-        fifo::write_data(p, len);
-        if (touched && (s_boxOffX || s_boxOffY)) sendProjection();
+        const bool moveViewport = viewport && (s_boxOffX || s_boxOffY);
+        if (!(moveViewport && addr == 0x101A && cnt == 6)) fifo::write_data(p, len);
+        const float oldX = s_projShiftX, oldY = s_projShiftY;
+        if (moveViewport) sendViewport();
+        // Aurora consumes projection registers as a complete block.
+        const bool partialProjection = projection && (addr > 0x1020 || addr + cnt < 0x1027);
+        const bool resendProjection = projection && (s_projShiftX || s_projShiftY ||
+                                                      (partialProjection && (s_boxOffX || s_boxOffY)));
+        if (resendProjection || oldX != s_projShiftX || oldY != s_projShiftY) sendProjection();
         return;
     }
     case 0x40:  // CALL_DL: inlined by the CP model
@@ -2295,6 +2321,11 @@ void bridgeLoadState(state::Reader& r) {
 void bridgeAfterLoad() {
     if (!s_enabled) return;
     const u32 mask = s_bpMask;
+    s_bpMask = 0xFFFFFF;
+    s_viewportWords = s_projectionWords = 0;
+    s_projShiftX = s_projShiftY = 0.f;
+    s_boxOffX = s_boxOffY = 0;
+    s_boxBiasSent = false;
     std::vector<u8> cmd;
     auto put32 = [&](u32 v) {
         for (int s = 24; s >= 0; s -= 8) cmd.push_back(u8(v >> s));
@@ -2320,6 +2351,7 @@ void bridgeAfterLoad() {
         onCommand(cmd.data(), u32(cmd.size()));
     }
     sendScissor();
+    sendViewport();
     sendProjection();
     if (mask != 0xFFFFFF) {  // the game's pending BP mask (its next write takes it)
         s_bpMask = mask;
