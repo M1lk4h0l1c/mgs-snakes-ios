@@ -214,9 +214,8 @@ void setHudAnchoring(bool on);  // gfx/menu.cpp: widescreen HUD pieces at the sc
 bool frameHadWorld();           // gfx/menu.cpp: the frame last shown drew the 3D scene (not an all-2D screen: the codec)
 u32 shadeRingSeenAt();          // gfx/gx_bridge.cpp: the retrace the crawl view's ring last drew (0: never)
 void noteWidenedAspect(float aspect);  // gfx/menu.cpp: a projection aspect a camera was widened to
-// gfx/gx_bridge.cpp: the EFB (the frame just shown) copied into an RGB565 texture at addr, w x h,
-// as the game's own GXCopyTex would; false if the bridge is not running
-bool snapshotFrameToTexture(u32 addr, u32 w, u32 h);
+void readXfbToRam(u32 addr, u32 width, u32 height);
+void codecSnapshotWritten(u32 addr, u32 width, u32 height, bool black);
 void buttonIconsUpdate();  // gfx/button_icons.cpp: Xbox / PlayStation button prompts per the setting, controller and bindings
 void buttonIconsNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes);  // a bound texture (baked prompts)
 int buttonPromptStyle();  // gfx/button_icons.cpp: the prompts' buttons: -1 GameCube (the setting), 0 Xbox, 1 PlayStation

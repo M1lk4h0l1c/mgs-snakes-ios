@@ -598,20 +598,16 @@ void hle_MakeProjection(Ctx& c) {
     orig(c);
 }
 
-// XfbToTexture 0x8004CB44 (xfb r3, texture r4): the game's snapshot of the frame on screen, made
-// as a codec call opens - the codec draws it behind itself, tinted and darkened (the scene the call
-// came in on, faint). It converts the XFB in main memory (YUYV) to an RGB565 texture on the CPU, but
-// display copies here stay on the GPU and never reach main memory: it converted zeros, which come
-// out solid green ((0, 135, 0), RGB565 0x0420), and the codec's background was green, not near
-// black. The EFB still holds the frame just shown (the game's display copies do not clear it), so
-// it is copied into that texture on the GPU instead, as an EFB copy the game made.
 void hle_XfbToTexture(Ctx& c) {
     static const GuestFn orig = lookupOrig(gameSym("XfbToTexture"));
     if (!orig) fatal("hle_XfbToTexture: XfbToTexture is not hooked at its symbols.txt address");
     const u32 rmode = rd32(gameSym("XfbRenderModePtr"));
-    const u32 w = rmode ? rd16(rmode + 4) : 0, h = rmode ? rd16(rmode + 6) : 0;
-    const bool black = rd32(gameSym("XfbToTextureBlack")) != 0;  // (it fills the texture black: as it is)
-    if (black || !w || !h || w > 1024 || h > 1024 || !gfx::snapshotFrameToTexture(c.r[4], w, h)) orig(c);
+    const u32 w = rmode ? rd16(rmode + 4) : 0, xfbHeight = rmode ? rd16(rmode + 8) : 0;
+    const bool black = rd32(gameSym("XfbToTextureBlack")) != 0;
+    const u32 dest = c.r[4], textureHeight = rmode ? rd16(rmode + 6) : 0;
+    if (!black) gfx::readXfbToRam(c.r[3], w, xfbHeight);
+    orig(c);  // Convert YUYV to tiled RGB565 in guest RAM.
+    gfx::codecSnapshotWritten(dest, w, textureHeight, black);
     if (s_inPlay) {
         if (!s_codec) logf("state", "codec open");
         s_codec = true;
