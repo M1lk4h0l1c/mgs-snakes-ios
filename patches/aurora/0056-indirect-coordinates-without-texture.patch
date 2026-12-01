@@ -1,0 +1,26 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1352,9 +1352,8 @@
+     if (!needsTevTexCoord && !needsTextureSample) {
+       continue;
+     }
+-    const bool hasBaseTexCoord = stage.texCoordId != GX_TEXCOORD_NULL;
++    const bool hasBaseCoord = stage.texCoordId != GX_TEXCOORD_NULL;
+     const bool hasBaseTexture = stage.texMapId != GX_TEXMAP_NULL;
+-    const bool hasBaseCoord = hasBaseTexCoord && hasBaseTexture;
+     std::string uvIn;
+     if (needsTevTexCoord) {
+       fragmentFnPre += fmt::format("\n    // TEV stage {} indirect", i);
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -857,7 +857,7 @@
+     const bool needsTevTexCoord =
+         needsIndCoord || st.indTexWrapS != GX_ITW_OFF || st.indTexWrapT != GX_ITW_OFF || st.indTexAddPrev;
+     const bool hasBaseTexture = st.texMapId != GX_TEXMAP_NULL;
+-    const bool hasBaseCoord = st.texCoordId != GX_TEXCOORD_NULL && hasBaseTexture;
++    const bool hasBaseCoord = st.texCoordId != GX_TEXCOORD_NULL;
+     u32 kind = 0;
+     u32 mtx = 0;
+     if (needsIndCoord && hasIndStage) {
