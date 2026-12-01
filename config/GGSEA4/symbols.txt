@@ -27,6 +27,8 @@
 80021874 RealMode                # sigmatch exact (2003 SDK): rfi into the BAT setup with IR/DR off
 800217F4 Config24MB              # sigmatch exact (two candidates: 800217F4, 80021774)
 8002148C OSLink                  # called by the module loader 800066F8 with (module, bss)
+800630B0 PadClampRegion          # (data) the SDK's clamp table: triggers 30 / 180, main stick 15 / 72 / 40, C-stick 15 / 59 / 31, circles 56 / 44
+8002DE34 PADClampCircle          # SDK (status r3): each controller's sticks to circles - main 56, C 44, after 15 of dead zone (table 800630B0 +2/+8, +5/+9) - and the triggers; called by the module's pad update 7F3CAA50 and 80005CC8
 8002FF70 AISrcInit               # SDK __AI_SRC_INIT (sigmatch exact, from Red Two's 80041C04): times AISCNT ticks at 32 / 48 kHz with OSGetTime
 # The module loader (main.dol): reads shared/mgso.rel (mgso_pal.rel, mgso_kor.rel by region)
 # into a heap buffer, copies it to 0x7F008000 (virtual memory), allocates its bss and links it

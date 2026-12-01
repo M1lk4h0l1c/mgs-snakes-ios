@@ -26,6 +26,7 @@ int uberShaderMode();                  // AuroraSetUberShaders' mode: 0 off, 1 h
 void menuImGuiInit(const void* windowSize);  // Aurora's ImGui init callback: fonts and style
 // menu.cpp: the launcher - the settings menu before the game boots (gx_bridge.cpp runLauncher)
 void launcherOpen();
+void msaaCheckCleanExit();  // the program ends cleanly: the 4x MSAA start check found nothing wrong
 bool launcherFrame();  // one frame, inside an ImGui frame; true: the player started the game
 void launcherSetDisc(const std::string& path, const std::string& note);  // the disc found at start (also in game)
 std::string launcherDisc();  // the disc chosen (the launcher only starts the game with a usable one)

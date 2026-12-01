@@ -10,6 +10,8 @@ void tick();  // once per presented frame (guest thread): fire the actions whose
 // plays no GameCube control, e.g. Back) is held, or a combination just fired and is still down.
 bool muteGame();
 
+void run(int action);  // an action now, as if its combination went down (the touch controls' SAVE / LOAD)
+
 std::string label(int action, bool pad);  // "BACK + RB", "F5", "-" for none
 
 // the settings menu's capture: hold the buttons (or keys), then let go

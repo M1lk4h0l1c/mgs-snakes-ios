@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "table.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -471,6 +472,43 @@ void hle_RadarUpdate(Ctx& c) {
     wr16(rec + kAlertPhase, 0);
     orig(c);
     if (rd16s(rec + kAlertPhase) == 0) wr16(rec + kAlertPhase, u16(phase));
+}
+
+// --- Run on diagonals (issue #12) ------------------------------------------------------------
+// The game clamps each controller's sticks to circles (the SDK's PADClampCircle: the main stick to
+// 56 past a dead zone of 15) and its pad update (7F3CAA00) turns them into a PS2 pad's readings:
+// 255 per 56, and a "pressure" for each direction. Snake runs only when one direction reads near
+// full - the engine is MGS2's, made for a PS2 stick that reaches its corners - so a full push to a
+// diagonal (39, 39: 177 each) walks: 1,600 units a second against 3,900 straight, measured with
+// the keyboard and a scripted pad (a known bug of the original; speedrunners use the D-pad). With
+// the setting each main stick goes from the circle to a square after the clamp: the same direction,
+// its larger axis as far out as the push is (a full push: 56 on it, 255 for its direction).
+void hle_PADClampCircle(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("PADClampCircle"));
+    if (!orig) fatal("hle_PADClampCircle: PADClampCircle is not hooked at its symbols.txt address");
+    const u32 status = c.r[3];
+    orig(c);
+    if (!settings::get().diagonalRun || !status) return;
+    static const u32 region = gameSym("PadClampRegion");
+    const int radius = region ? int(rd8(region + 8)) : 56;
+    for (u32 i = 0; i < 4; i++) {
+        const u32 p = status + i * 12;  // PADStatus: buttons, stick x / y, C-stick x / y, triggers, A / B, err
+        if (rd8(p + 10) != 0) continue;  // no controller there (the clamp leaves those alone too)
+        const int x = s8(rd8(p + 2)), y = s8(rd8(p + 3));
+        const int big = std::max(std::abs(x), std::abs(y));
+        if (x == 0 || y == 0) continue;
+        const float k = std::sqrt(float(x * x + y * y)) / float(big);
+        const int nx = std::clamp(int(std::lround(float(x) * k)), -radius, radius);
+        const int ny = std::clamp(int(std::lround(float(y) * k)), -radius, radius);
+        wr8(p + 2, u8(s8(nx)));
+        wr8(p + 3, u8(s8(ny)));
+        static bool told = false;
+        if (!told) {
+            told = true;
+            logf("input", "run on diagonals: the stick's %d, %d reaches the game as %d, %d (a square, as a PS2 stick)", x, y,
+                 nx, ny);
+        }
+    }
 }
 
 // --- Psycho Mantis reads the memory card ---------------------------------------------------------

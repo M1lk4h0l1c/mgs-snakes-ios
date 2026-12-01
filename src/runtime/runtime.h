@@ -204,12 +204,19 @@ void set(int item, bool on);  // applied at the game's next frame
 namespace gfx {
 bool menuOpen();  // gfx/menu.cpp: the settings menu has the controls (the game sees idle pads)
 bool launcherShowing();  // gfx/menu.cpp: the launcher is up (the game has not started)
-void toast(const std::string& text);  // gfx/menu.cpp: a short message on screen
+void toast(const std::string& text, double seconds = 2.5);  // gfx/menu.cpp: a short message on screen
 // gfx/touch.cpp: on-screen touch controls (Android): every SDL event, drawn inside a frame,
 // merged into port 1's PADStatus (false: not in use)
 void touchEvent(const void* sdlEvent);
 void touchDraw();
 bool touchApply(void* padStatus);
+void* menuFontHandle();           // gfx/menu.cpp: the menus' body font (an ImFont*; null before it loads)
+bool touchShown();                 // gfx/touch.cpp: the on-screen controls are on screen (or being arranged)
+bool touchEditing();               // gfx/touch.cpp: Arrange controls is on screen (it takes the touches and the back key)
+void touchEditStart();             // gfx/touch.cpp: Arrange controls (the menu closes first)
+void touchLayoutReset();           // gfx/touch.cpp: the default layout again
+void touchScriptTick();             // gfx/touch.cpp: R2_TOUCH_SCRIPT's fingers (test runs), before each poll
+void menuTouchScroll(float dy);     // gfx/menu.cpp: a finger dragged the menu's page this far (points)
 void setHudAnchoring(bool on);  // gfx/menu.cpp: widescreen HUD pieces at the screen edges (in flight)
 bool frameHadWorld();           // gfx/menu.cpp: the frame last shown drew the 3D scene (not an all-2D screen: the codec)
 u32 shadeRingSeenAt();          // gfx/gx_bridge.cpp: the retrace the crawl view's ring last drew (0: never)
@@ -234,6 +241,8 @@ void poll();  // once per frame: Aurora pads/keyboard -> SI controller state
 void rumble(int chan, u32 cmd);  // SI motor bits: 0 stop, 1 rumble, 2 hard stop
 // the MGS2 button layout's View: the codec (the game's Start + A), sent for a moment (gfx/menu.cpp)
 void codecPress();
+// the pause screen opened or closed (the game's Start + B), sent for a moment (the touch controls' PAUSE)
+void pausePress();
 // the MGS2 button layout drives the game: chosen, and port 1 has a controller (as of the last poll)
 bool mgs2LayoutInUse();
 // a Master Collection keyboard layout is chosen and the keyboard or mouse was used last (prompts)

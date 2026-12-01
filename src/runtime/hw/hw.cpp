@@ -306,29 +306,51 @@ void onDi() {
     diUpdateIrq();
 }
 
+// Fast loading (issue #10): full speed for everything but what the game streams while it plays.
+// Cutscenes stream demo.dat (about 12 reads a second for as long as one plays), the credits stream
+// their movie from movie.dat, music and voices come from the stream folders and vox.dat - all timed
+// for the drive's 3 MB/s. Read 60 times faster, the credits' movie thread crashed at its first
+// frames (a write to 0x3F0; the reporter's state, every time, and never at the drive's speed), and
+// the reporter's game hung after the second Raven fight (not reproduced here). Streaming gains
+// nothing from the speed; the waiting is in the loads (stage.dat's and the sound banks' bursts:
+// an area loaded from a save in 0.6 s instead of 3.3). Not by the stage names: they change about 4 s
+// before the game reads the stage (a load from the title), so a rule on them left loads slow.
+// Mods' files map to their names too (the FST read here is the one the mods rewrote).
+static bool fastRead(u64 off) {
+    const std::string f = discFileAt(off);
+    for (const char* stream : {"demo.dat", "movie.dat", "vox.dat", "/stream/"})
+        if (f.find(stream) != std::string::npos) return false;
+    return true;
+}
+
 void diStart() {
     const u32 cmd0 = di[DICMD0];
     const u32 cmd = cmd0 >> 24;
     s_diOp = {true, cmd0, di[DICMD1], di[DILEN], di[DIMAR]};
     u64 latencyTb = kTbClock / 2000;  // 0.5 ms command overhead
     switch (cmd) {
-    case 0xA8:
+    case 0xA8: {
         if ((cmd0 & 0xC0) == 0x40) s_diOp.len = 0x20;  // read disc ID
-        {   // transfer time: R2_DVD_SPEED=<MB/s>, else the drive's ~3 MB/s or 200 (fast loading)
-            static const double forced = [] {
-                const char* v = getenv("R2_DVD_SPEED");
-                return v ? atof(v) : 0.0;
-            }();
-            const double mbps = forced > 0 ? forced : settings::get().fastDisc ? 200.0 : 3.0;
-            latencyTb += u64(double(s_diOp.len) * double(kTbClock) / (mbps * 1024.0 * 1024.0));
-            latencyTb = u64(double(latencyTb) / s_dvdBoost);
+        // transfer time: R2_DVD_SPEED=<MB/s>, else the drive's ~3 MB/s or 200 (fast loading)
+        static const double forced = [] {
+            const char* v = getenv("R2_DVD_SPEED");
+            return v ? atof(v) : 0.0;
+        }();
+        const u64 o = (cmd0 & 0xC0) == 0x40 ? 0 : u64(s_diOp.off) << 2;
+        const bool fast = settings::get().fastDisc && fastRead(o);
+        static bool told = false;
+        if (settings::get().fastDisc && !told) {
+            told = true;
+            logf("dvd", "fast loading: full speed, except cutscenes, movies, music and voices: they stream at the drive's 3 MB/s");
         }
-        if (s_dvdLog) {
-            const u64 o = (cmd0 & 0xC0) == 0x40 ? 0 : u64(s_diOp.off) << 2;
-            logf("dvd", "read %08llX len %X -> %08X  %s%s", (unsigned long long)o, s_diOp.len, s_diOp.mar,
-                 (cmd0 & 0xC0) == 0x40 ? "(disc ID) " : "", discFileAt(o).c_str());
-        }
+        const double mbps = forced > 0 ? forced : fast ? 200.0 : 3.0;
+        latencyTb += u64(double(s_diOp.len) * double(kTbClock) / (mbps * 1024.0 * 1024.0));
+        latencyTb = u64(double(latencyTb) / s_dvdBoost);
+        if (s_dvdLog)
+            logf("dvd", "read %08llX len %X -> %08X at %g MB/s  %s%s", (unsigned long long)o, s_diOp.len, s_diOp.mar,
+                 mbps, (cmd0 & 0xC0) == 0x40 ? "(disc ID) " : "", discFileAt(o).c_str());
         break;
+    }
     case 0xAB: break;  // seek
     case 0x12: {       // inquiry
         u8* dst = physPtr(di[DIMAR], 0x20);
