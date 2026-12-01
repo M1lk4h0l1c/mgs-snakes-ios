@@ -77,6 +77,7 @@ struct Settings {
     // The game's own dither: a screen-space texture blended over every frame, sized for 640x480;
     // above that it shows as a coarse grid (the Hoth sky). Off like Dolphin's "Disable Dithering" code.
     bool gameDither = false;
+    bool colorCorrection = true;
     int fps = 60;  // 60, 90, 120 or 144: the emulated retrace rate
     bool showFps = false;
     // Multisample anti-aliasing: 1 (off) or 4 samples (WebGPU allows no other count); Aurora sets
