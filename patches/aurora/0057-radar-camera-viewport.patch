@@ -1,0 +1,79 @@
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -527,6 +527,7 @@
+ void evict_texture_object(u32 texObjId) noexcept;
+ void evict_tlut_object(u32 tlutObjId) noexcept;
+ Vec2<uint32_t> logical_fb_size() noexcept;
++bool is_radar_camera_rect(float left, float top, float width, float height) noexcept;
+ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept;
+ gfx::ClipRect map_logical_scissor(const gfx::ClipRect& logicalScissor) noexcept;
+ void set_logical_viewport(const gfx::Viewport& viewport) noexcept;
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -258,6 +258,14 @@
+   return gfx::is_offscreen() ? gfx::get_render_target_size() : vi::configured_fb_size();
+ }
+ 
++bool is_radar_camera_rect(float left, float top, float width, float height) noexcept {
++  // shadow viewport sits two pixels inside this half-size rect.
++  if (left == 376.f && std::abs(top - 30.f) <= 0.5f) {
++    return (width == 120.f && height == 104.f) || (width == 60.f && height == 52.f);
++  }
++  return left == 378.f && std::abs(top - 32.f) <= 0.5f && width == 56.f && height == 48.f;
++}
++
+ gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept {
+   if (g_gxState.viewportPolicy == AURORA_VIEWPORT_NATIVE) {
+     return logicalViewport;
+@@ -271,10 +279,18 @@
+ 
+   const float scaleX = static_cast<float>(targetWidth) / static_cast<float>(logicalFbWidth);
+   const float scaleY = static_cast<float>(targetHeight) / static_cast<float>(logicalFbHeight);
++  float left = logicalViewport.left * scaleX;
++  float width = logicalViewport.width * scaleX;
++  if (is_radar_camera_rect(logicalViewport.left, logicalViewport.top, logicalViewport.width, logicalViewport.height) &&
++      !gfx::is_offscreen() && scaleX > scaleY * 1.002f) {
++    const float anchor = g_gxState.hudAnchoring ? 512.f : 256.f;
++    left = anchor * scaleX + (logicalViewport.left - anchor) * scaleY;
++    width = logicalViewport.width * scaleY;
++  }
+   return {
+-      .left = logicalViewport.left * scaleX,
++      .left = left,
+       .top = logicalViewport.top * scaleY,
+-      .width = logicalViewport.width * scaleX,
++      .width = width,
+       .height = logicalViewport.height * scaleY,
+       .znear = logicalViewport.znear,
+       .zfar = logicalViewport.zfar,
+@@ -295,9 +311,15 @@
+   const float scaleX = static_cast<float>(targetWidth) / static_cast<float>(logicalFbWidth);
+   const float scaleY = static_cast<float>(targetHeight) / static_cast<float>(logicalFbHeight);
+ 
+-  const float left = static_cast<float>(logicalScissor.x) * scaleX;
++  float left = static_cast<float>(logicalScissor.x) * scaleX;
+   const float top = static_cast<float>(logicalScissor.y) * scaleY;
+-  const float right = static_cast<float>(logicalScissor.x + logicalScissor.width) * scaleX;
++  float right = static_cast<float>(logicalScissor.x + logicalScissor.width) * scaleX;
++  if (is_radar_camera_rect(logicalScissor.x, logicalScissor.y, logicalScissor.width, logicalScissor.height)) {
++    const auto vp = map_logical_viewport({float(logicalScissor.x), float(logicalScissor.y),
++                                          float(logicalScissor.width), float(logicalScissor.height), 0.f, 1.f});
++    left = vp.left;
++    right = left + vp.width;
++  }
+   const float bottom = static_cast<float>(logicalScissor.y + logicalScissor.height) * scaleY;
+ 
+   const auto mappedLeft = std::clamp(static_cast<int32_t>(std::floor(left)), 0, static_cast<int32_t>(targetWidth));
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1435,7 +1435,9 @@
+     sScenePersp = {};
+     return {};
+   }
+-  if (render_to_texture_viewport()) {
++  const auto& vp = g_gxState.logicalViewport;
++  if ((k > 1.f && !gfx::is_offscreen() && is_radar_camera_rect(vp.left, vp.top, vp.width, vp.height)) ||
++      render_to_texture_viewport()) {
+     return {};
+   }
+   if (g_gxState.projType != GX_ORTHOGRAPHIC) {
