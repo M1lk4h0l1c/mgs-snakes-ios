@@ -58,7 +58,10 @@ if (-not $jdk) { throw "no JDK (set JAVA_HOME)" }
 $python = (Get-Command python -ErrorAction SilentlyContinue).Source
 if (-not $python) { throw "python not found" }
 if (-not $HostRecomp) {
-    foreach ($c in @("$root\build\release-win\mgsrecomp.exe", "$root\build\windows\mgsrecomp.exe")) { if (Test-Path $c) { $HostRecomp = $c; break } }
+    # the newest one built (an older one, e.g. the last release's, writes game code the runtime no
+    # longer links with: g_fnFlags / g_funcRange came with the mods)
+    $HostRecomp = Get-ChildItem "$root\build\release-win\mgsrecomp.exe", "$root\build\windows\mgsrecomp.exe" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { $_.FullName }
 }
 if (-not $HostRecomp -or -not (Test-Path $HostRecomp)) { throw "no mgsrecomp.exe for this machine: run tools\build.ps1 first or pass -HostRecomp" }
 $HostRecomp = (Resolve-Path $HostRecomp).Path
@@ -90,6 +93,10 @@ if ($Configure -or -not (Test-Path "$build\build.ninja")) {
         "-DAURORA_DAWN_PROVIDER=auto", "-DAURORA_DAWN_LINKAGE=static")
     if ($Disc) { $a += "-DR2_DOL=$Disc" }
     Run $cmake $a
+} else {
+    # another recompiler than the tree was set up with: the tree takes it (and rewrites the game code)
+    $cached = (Select-String -Path "$build\CMakeCache.txt" -Pattern '^R2_HOST_RECOMP:FILEPATH=(.*)$').Matches | ForEach-Object { $_.Groups[1].Value }
+    if ($cached -ne $HostRecomp.Replace('\', '/')) { Run $cmake @("-B", $build, "-DR2_HOST_RECOMP=$HostRecomp") }
 }
 Run $cmake @("--build", $build, "--target", "mgs_snakes")
 $so = "$build\libmain.so"

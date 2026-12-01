@@ -152,6 +152,7 @@ u64 s_lastPollTb = 0;
 
 void pollEvents() {
     s_lastPollTb = tbNow();
+    touchScriptTick();  // (R2_TOUCH_SCRIPT: test runs)
     const AuroraEvent* e = aurora_update();
     for (; e && e->type != AURORA_NONE; ++e) {
         if (e->type == AURORA_EXIT) {
@@ -386,6 +387,7 @@ void frameLog(u64 endStart, u64 endDone) {
 }
 
 void tileFrameEnd();
+void msaaCheckFrame(u64 frames);  // (below: the 4x MSAA start check)
 
 void endFrame() {
     if (!s_inFrame) return;
@@ -403,6 +405,7 @@ void endFrame() {
     s_frameWorldDraws = 0;
     s_inFrame = false;
     s_frames++;
+    msaaCheckFrame(s_frames);  // (the 4x MSAA start check, issue #14)
     s_frameDraws = 0;
     s_topCopied = false;
     s_hasDisplayCopy = false;
@@ -1025,11 +1028,11 @@ u8 s_screenSpaceSent = 0;  // GX_AURORA_SET_SCREEN_SPACE_2D's mode last sent
 // radar's box, the first-person tint and head shadow are not drawn like that.
 // The PSG1's scope (and the like) masks its view in the same pass with the same kind of quads: a
 // ring of 52 fading 0 -> 255 at the lens's edge and a ring of 52 solid black ones reaching far past
-// the screen (NDC to 2.3) - kept at their 4:3 shape they stay round and still cover a 32:9 screen;
+// the screen (NDC to 2.3) - kept at their 4:3 shape they stay round and still cover a wide screen;
 // laid out as HUD pieces they fell apart into wedges and spikes (the user's recording, 2026-11-27).
 // At 32:9 the solid ring's 2.3 falls short of the screen's edge (2.67 of the 4:3 frame's half
-// width): its corners off the screen are moved three times as far out (pushScopeOuter; the lens's
-// edge stays where it is, and the quads still share their corners).
+// width; 48:9: 4.0): its corners off the screen are moved three times as far out (6.9: pushScopeOuter;
+// the lens's edge stays where it is, and the quads still share their corners).
 // The scope's thick crosshair bars are solid black quads too (alpha 160), drawn before the mask and
 // reaching past the screen: kept with it while a mask was drawn in the last 6 retraces - laid out as HUD pieces,
 // the right one went to the screen's edge with the weapon window (the user's recording: "the
@@ -2043,15 +2046,100 @@ void sendToBack(void*) {  // (Windows only: test windows out of the way)
 #endif
 }
 
+// --- the 4x MSAA start check (issue #14) ---
+// On an AMD Radeon Vega 8 (integrated, Adrenalin 26.5.2, D3D12) 4x MSAA hung the GPU at the game's
+// first frame at every start: DXGI_ERROR_DEVICE_HUNG after 10 s, or a gray screen that needed a
+// reset. A start with 4x MSAA leaves a marker in the user folder until the game has shown its first
+// 180 frames (or the program ends cleanly). A lost device before then, or the marker found at the
+// next start (the PC froze), turns anti-aliasing off in settings.ini, says so in the log and on
+// screen. A device lost later in play (another program resetting the GPU) leaves the setting alone.
+// Automated runs only with R2_MSAA_CHECK_DIR=<folder>; R2_MSAA_CHECK_TEST=lost / hang ends the run
+// at the game's first frame as a lost device / a frozen PC would.
+std::string s_msaaMarker;  // while the check runs
+std::string s_msaaNote;     // the message for the game's first frames
+
+std::string msaaMarkerPath() {
+    if (const char* d = getenv("R2_MSAA_CHECK_DIR")) return std::string(d) + "/msaa_check.txt";
+    if (envFlag("R2_BACKGROUND") || envFlag("R2_HEADLESS") || getenv("R2_INPUT")) return "";
+    const std::string dir = mods::userDir();
+    return dir.empty() ? "" : dir + "msaa_check.txt";
+}
+
+void msaaOff(const char* why) {
+    settings::get().msaa = 1;
+    settings::save();
+    logf("gfx", "anti-aliasing turned off for the next starts: %s (issue #14; DISPLAY > Anti-aliasing turns it on again)", why);
+}
+
+void msaaCheckBegin() {
+    const std::string path = msaaMarkerPath();
+    if (path.empty()) return;
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec)) {
+        std::filesystem::remove(path, ec);
+        if (settings::get().msaa >= 4) {
+            msaaOff("the last start with 4x MSAA ended before the game's first pictures (the graphics driver may have "
+                    "hung, or the PC froze)");
+            s_msaaNote = "4x MSAA was turned off: the last start with it stopped at the first pictures";
+        }
+        return;
+    }
+    if (settings::get().msaa < 4) return;
+    if (FILE* f = fopen(path.c_str(), "w")) {
+        fprintf(f, "Twin Snakes Recomp: a start with 4x MSAA has not shown the game's first pictures yet. If this file\n"
+                   "is still here at the next start, that start turns anti-aliasing off.\n");
+        fclose(f);
+        s_msaaMarker = path;
+    }
+}
+
+void msaaCheckEnd() {
+    if (s_msaaMarker.empty()) return;
+    std::error_code ec;
+    std::filesystem::remove(s_msaaMarker, ec);
+    s_msaaMarker.clear();
+}
+
+void logCallback(AuroraLogLevel level, const char* module, const char* message, unsigned int len);
+
+void msaaCheckFrame(u64 frames) {
+    if (frames == 1 && !s_msaaNote.empty()) toast(s_msaaNote, 8.0);
+    if (s_msaaMarker.empty()) return;
+    if (frames == 1) {
+        static const char* test = getenv("R2_MSAA_CHECK_TEST");
+        if (test && !strcmp(test, "hang")) {
+            logf("gfx", "R2_MSAA_CHECK_TEST: ending as a frozen PC would (the marker stays)");
+            quit(3);
+        }
+        if (test && !strcmp(test, "lost")) {
+            const char* m = "Device lost: R2_MSAA_CHECK_TEST (as DXGI_ERROR_DEVICE_HUNG)";
+            logCallback(LOG_FATAL, "aurora::gpu", m, unsigned(strlen(m)));
+        }
+    }
+    if (frames >= 180) {
+        msaaCheckEnd();
+        logf("gfx", "4x MSAA: the game's first pictures shown");
+    }
+}
+
 void logCallback(AuroraLogLevel level, const char* module, const char* message, unsigned int len) {
     static const char* names[] = {"debug", "info", "warn", "error", "fatal"};
     static const bool debug = envFlag("R2_AURORA_DEBUG");
     if (level == LOG_DEBUG && !debug) return;
     logf("aurora", "%s %s: %.*s", names[level], module, int(len), message);
-    if (level == LOG_FATAL) fatal("Aurora: %.*s", int(len), message);
+    if (level == LOG_FATAL) {
+        const std::string m(message, len);
+        if (!s_msaaMarker.empty() && m.find("Device lost") != std::string::npos) {
+            msaaCheckEnd();
+            msaaOff("the graphics device was lost with 4x MSAA before the game's first pictures");
+        }
+        fatal("Aurora: %.*s", int(len), message);
+    }
 }
 
 }  // namespace
+
+void msaaCheckCleanExit() { msaaCheckEnd(); }
 
 bool init(int argc, char** argv, std::string& disc, const std::string& discNote) {
     AuroraConfig cfg{};
@@ -2071,6 +2159,7 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
         cfg.userPath = cacheDir.c_str();  // controller/keyboard bindings (input.json) too
     }
     cfg.desiredBackend = BACKEND_AUTO;
+    msaaCheckBegin();  // (a start with 4x MSAA that froze last time: off now)
     cfg.msaa = settings::get().msaa >= 4 ? 4 : 1;  // (WebGPU: 1 or 4 samples)
     cfg.vsync = false;  // the game paces itself on the emulated retrace
     s_testClear = envFlag("R2_GFX_TEST");

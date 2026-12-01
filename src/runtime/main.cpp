@@ -142,6 +142,7 @@ void fatal(const char* fmt, ...) {
 void quit(int code) {
     fflush(stdout);
     rt::cpuspeed::restore(false);  // (SteamOS: the CPU governor found at start)
+    if (code == 0) rt::gfx::msaaCheckCleanExit();  // (issue #14: no freeze at the game's first pictures)
     if (logw::active()) logw::finish(code);  // the last line ("exit <code> after h:mm:ss"), all of it in the file
     fflush(stderr);
 #ifdef _WIN32

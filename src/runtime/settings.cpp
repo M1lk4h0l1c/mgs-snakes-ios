@@ -107,11 +107,13 @@ void set(const std::string& key, const std::string& value) {
             if (value == kMantisSavesNames[i]) s.mantisSaves = i - 1;
     }
     else if (key == "button_layout") s.buttonLayout = value == "gamecube" ? 1 : 0;
+    else if (key == "lower_weapon") s.lowerWeapon = value == "off" ? 0 : value == "r3" ? 2 : value == "both" ? 3 : 1;
     else if (key == "keyboard_layout") s.keyboardLayout = value == "gamecube" ? 2 : value == "mc_a" ? 1 : 0;
     else if (key == "mouse_speed") s.mouseSpeed = std::clamp(n, 25, 400);
     else if (key == "tile_menus") s.tileMenus = parseBool(value);
     else if (key == "game_dither") s.gameDither = parseBool(value);
-    else if (key == "color_correction") s.colorCorrection = parseBool(value);
+    else if (key == "crt_gamma") s.crtGamma = std::clamp(n, 0, 200);
+    else if (key == "color_correction") s.crtGamma = parseBool(value) ? 100 : 0;  // (its first form: on / off)
     else if (key == "volume") s.volume = n < 0 ? 0 : n > 100 ? 100 : n;
     else if (key == "background_audio") s.backgroundAudio = parseBool(value);
     else if (key == "check_updates") s.checkUpdates = parseBool(value);
@@ -172,7 +174,12 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "gyro_speed_x") s.gyroSpeedX = std::clamp(n, kGyroSpeedMin, kGyroSpeedMax);
     else if (key == "gyro_speed_y") s.gyroSpeedY = std::clamp(n, kGyroSpeedMin, kGyroSpeedMax);
     else if (key == "gyro_invert_y") s.gyroInvertY = parseBool(value);
+    else if (key == "touch_controls") s.touchControls = parseBool(value);
+    else if (key == "touch_size") s.touchSize = std::clamp(n, 60, 160);
+    else if (key == "touch_opacity") s.touchOpacity = std::clamp(n, 20, 100);
+    else if (key == "touch_layout") s.touchLayout = value;
     else if (key == "invert_y") s.invertY = parseBool(value);
+    else if (key == "diagonal_run") s.diagonalRun = parseBool(value);
     else if (key == "state_slot") s.stateSlot = n < 1 ? 1 : n > 8 ? 8 : n;
     else {
         for (int a = 0; a < HkCount; a++) {
@@ -262,18 +269,19 @@ std::string summary() {
     const Settings& s = s_settings;
     char b[4096];
     snprintf(b, sizeof b,
-             "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d color_correction=%d "
+             "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d "
              "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
-             "textures_folder=%s button_layout=%s keyboard_layout=%s mouse_speed=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
+             "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.fullCpuSpeed, s.hudEdges,
-             s.tileMenus, s.gameDither, s.colorCorrection, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc, s.controllerPort,
+             s.tileMenus, s.gameDither, s.crtGamma, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc, s.controllerPort,
              kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
              s.fastDisc, s.invincible, s.passTorture, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
              s.customTextures,
              s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
-             keyboardLayoutName(s.keyboardLayout), s.mouseSpeed, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, gyroModeName(s.gyroMode),
-             s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.stateSlot, s.achievements, s.raUser.empty() ? "-" : s.raUser.c_str(),
+             keyboardLayoutName(s.keyboardLayout), lowerWeaponName(s.lowerWeapon), s.mouseSpeed, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, s.diagonalRun, gyroModeName(s.gyroMode),
+             s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.touchControls, s.touchSize, s.touchOpacity,
+             s.touchLayout.empty() ? "default" : "arranged", s.stateSlot, s.achievements, s.raUser.empty() ? "-" : s.raUser.c_str(),
              s.raNotifications, s.raEncore);
     // Dolphin's codes, built in
     char c[256];
@@ -310,7 +318,7 @@ void save() {
     fprintf(f, "msaa=%d\n", s.msaa);
     fprintf(f, "# anisotropic filtering forced on: 1 off (the game's own), 2, 4, 8, 16\n");
     fprintf(f, "anisotropy=%d\n", s.anisotropy);
-    fprintf(f, "# 0 4:3, 1 16:9, 2 16:10, 3 21:9, 4 32:9, 5 match the window (at most 32:9)\n");
+    fprintf(f, "# 0 4:3, 1 16:9, 2 16:10, 3 21:9, 4 32:9, 6 48:9 (three screens), 5 match the window (at most 48:9)\n");
     fprintf(f, "aspect=%d\n", int(s.aspect));
     fprintf(f, "fps=%d\n", s.fps);
     fprintf(f, "show_fps=%d\n", s.showFps);
@@ -335,11 +343,13 @@ void save() {
     fprintf(f, "keyboard_layout=%s\n", keyboardLayoutName(s.keyboardLayout));
     fprintf(f, "# first-person mouse look speed, percent\n");
     fprintf(f, "mouse_speed=%d\n", s.mouseSpeed);
+    fprintf(f, "# a drawn weapon put down without firing by a stick click (the Master Collection's L3): off, l3, r3, both\n");
+    fprintf(f, "lower_weapon=%s\n", lowerWeaponName(s.lowerWeapon));
     fprintf(f, "tile_menus=%d\n", s.tileMenus);
     fprintf(f, "# the game's own dither pattern (made for 640x480: a grid at higher resolutions)\n");
     fprintf(f, "game_dither=%d\n", s.gameDither);
-    fprintf(f, "# Adjusts gamma and color levels to more closely match how the game would have been seen on a CRT TV.\n");
-    fprintf(f, "color_correction=%d\n", s.colorCorrection);
+    fprintf(f, "# CRT gamma correction, percent: gamma and colors closer to a CRT TV's; 100 the full filter, 0 off, up to 200\n");
+    fprintf(f, "crt_gamma=%d\n", s.crtGamma);
     fprintf(f, "# master volume 0..100\n");
     fprintf(f, "volume=%d\n", s.volume);
     fprintf(f, "background_audio=%d\n", s.backgroundAudio);
@@ -402,6 +412,8 @@ void save() {
     fprintf(f, "stick_curve=%s\n", stickCurveName(s.stickCurve));
     fprintf(f, "# first-person view: stick up looks down, down looks up (1)\n");
     fprintf(f, "invert_y=%d\n", s.invertY);
+    fprintf(f, "# a full push of the control stick runs at a diagonal too (0: walks there, as on a GameCube)\n");
+    fprintf(f, "diagonal_run=%d\n", s.diagonalRun);
     fprintf(f, "# gyro aiming in first-person view: 0 off, 1 always, 2 while the button is held, 3 the button toggles it, 4 off while held\n");
     fprintf(f, "gyro=%d\n", int(s.gyroMode));
     fprintf(f, "# SDL gamepad button name: misc3 / misc4 the Steam Deck's left / right stick touch, paddle1-4 R4 L4 R5 L5\n");
@@ -410,6 +422,12 @@ void save() {
     fprintf(f, "gyro_speed_x=%d\n", s.gyroSpeedX);
     fprintf(f, "gyro_speed_y=%d\n", s.gyroSpeedY);
     fprintf(f, "gyro_invert_y=%d\n", s.gyroInvertY);
+    fprintf(f, "# on-screen touch controls (phones, tablets): shown after a touch; size percent (60-160), opacity percent (20-100)\n");
+    fprintf(f, "touch_controls=%d\n", s.touchControls);
+    fprintf(f, "touch_size=%d\n", s.touchSize);
+    fprintf(f, "touch_opacity=%d\n", s.touchOpacity);
+    fprintf(f, "# where each control was moved (Arrange controls): <control>=<x>,<y>,<scale>[,hidden], ';' between; empty: the default\n");
+    fprintf(f, "touch_layout=%s\n", s.touchLayout.c_str());
     fprintf(f, "# RetroAchievements (softcore): the account and its login token (not the password)\n");
     fprintf(f, "achievements=%d\n", s.achievements);
     fprintf(f, "ra_user=%s\n", s.raUser.c_str());
@@ -449,11 +467,16 @@ const char* aspectName(Aspect a) {
     case Aspect::R16_10: return "16:10";
     case Aspect::R21_9: return "21:9 ultrawide";
     case Aspect::R32_9: return "32:9 super ultrawide";
+    case Aspect::R48_9: return "48:9 triple screen";
     case Aspect::Window: return "Match window";
     default: return "?";
     }
 }
 
+const char* lowerWeaponName(int which) {
+    static const char* const kNames[] = {"off", "l3", "r3", "both"};
+    return kNames[std::clamp(which, 0, 3)];
+}
 const char* keyboardLayoutName(int layout) { return layout == 2 ? "gamecube" : layout == 1 ? "mc_a" : "mc_b"; }
 
 const char* buttonPromptsName(ButtonPrompts p) {
@@ -509,6 +532,7 @@ float aspectValue(Aspect a) {
     case Aspect::R16_10: return 16.f / 10.f;
     case Aspect::R21_9: return 64.f / 27.f;  // 2560x1080 / 3440x1440 / 5120x2160 class panels
     case Aspect::R32_9: return 32.f / 9.f;   // 5120x1440 / 7680x2160
+    case Aspect::R48_9: return 48.f / 9.f;   // three 16:9 screens: 5760x1080 / 7680x1440
     case Aspect::Window: return -1.f;
     default: return 4.f / 3.f;  // the game's own aspect, pillarboxed in a wider window
     }

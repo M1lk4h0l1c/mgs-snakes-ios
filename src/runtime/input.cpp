@@ -634,7 +634,7 @@ int port1Triggers(TriggerView& v) {
 // LB / RB never open those windows. button_layout=gamecube: the GameCube buttons as bound (the
 // Controls page).
 namespace {
-enum : u32 { kPhysSouth = 1, kPhysEast = 2, kPhysWest = 4, kPhysNorth = 8, kPhysStart = 16, kPhysRb = 32 };
+enum : u32 { kPhysSouth = 1, kPhysEast = 2, kPhysWest = 4, kPhysNorth = 8, kPhysStart = 16, kPhysRb = 32, kPhysL3 = 128, kPhysR3 = 256 };
 u32 s_phys = 0;  // port 1's controller's face buttons, Start and RB as last read (JoystickAccess held)
 bool s_physValid = false;
 // a combination sent for a moment: `first` from the start, `second` added after 3 retraces (the
@@ -693,7 +693,8 @@ bool padScript() {
             const char* name;
             u32 bits;
         } names[] = {{"south", kPhysSouth}, {"east", kPhysEast}, {"west", kPhysWest}, {"north", kPhysNorth},
-                     {"start", kPhysStart}, {"rb", kPhysRb},     {"view", 0},           {"pad", 64}};
+                     {"start", kPhysStart}, {"rb", kPhysRb},     {"view", 0},           {"pad", 64},
+                     {"l3", kPhysL3},       {"r3", kPhysR3}};
         while (s && *s) {
             char* end;
             const double at = strtod(s, &end);
@@ -749,7 +750,9 @@ void readPhysical() {
              (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_WEST) ? kPhysWest : 0) |
              (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_NORTH) ? kPhysNorth : 0) |
              (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_START) ? kPhysStart : 0) |
-             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kPhysRb : 0);
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kPhysRb : 0) |
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK) ? kPhysL3 : 0) |
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_STICK) ? kPhysR3 : 0);
 }
 
 void startPulse(u16 first, u16 second, const char* what) {
@@ -797,6 +800,38 @@ void applyPulse(PADStatus& p) {
     if (++s_pulse.frame >= 12) s_pulse.frame = -1;
 }
 
+// Lower weapon (issue #4; the Master Collection's L3 and its keyboard's ready / unready key): the
+// game's own way - its manual: "To put the weapon down after drawing it, press the Y Button while
+// pressing the A Button" - Y pressed with the weapon held, then the weapon let go while Y is still
+// down (letting go of A first fires). A click while the weapon is up (A held, in play): 4 frames
+// A + Y, 6 frames Y alone, then A stays off until the weapon button is let go (still held then).
+bool s_kbmLower = false;  // the keyboard's lower key went down (kbmApply)
+int s_lowerFrame = -1;
+void lowerWeapon(PADStatus& p, bool muted) {
+    static u32 physWas = 0;
+    const int which = settings::get().lowerWeapon;  // 0 off, 1 L3, 2 R3, 3 either
+    const u32 clicks = (which & 1 ? kPhysL3 : 0) | (which & 2 ? kPhysR3 : 0);
+    const u32 phys = s_physValid ? s_phys : 0;
+    const bool click = ((phys & ~physWas) & clicks) || s_kbmLower;
+    physWas = phys;
+    s_kbmLower = false;
+    const bool weaponHeld = p.button & PAD_BUTTON_A;
+    if (s_lowerFrame < 0) {
+        if (!click || !weaponHeld || muted || !gameInPlay() || p.err != PAD_ERR_NONE) return;
+        s_lowerFrame = 0;
+        logf("input", "lower weapon (the game's Y with the weapon held, then the weapon let go)");
+    }
+    const int f = s_lowerFrame++;
+    if (f < 4) {
+        p.button |= PAD_BUTTON_Y;  // (A still held)
+    } else if (f < 10) {
+        p.button = u16((p.button & ~PAD_BUTTON_A) | PAD_BUTTON_Y);
+    } else {
+        p.button &= u16(~PAD_BUTTON_A);
+        if (!weaponHeld) s_lowerFrame = -1;  // the player let go of the weapon button
+    }
+}
+
 }  // namespace
 
 // --- the keyboard and mouse (settings keyboard_layout) -----------------------------------------
@@ -818,10 +853,11 @@ void applyPulse(PADStatus& p) {
 // it away - its pause menu (F + M), the coolant spray and the blade.
 namespace {
 struct KbmKeys {
-    SDL_Scancode punch, first, weapon, items[2], weapons[2], pause, codec[2];
+    SDL_Scancode punch, first, weapon, items[2], weapons[2], pause, codec[2], lower;
     bool mouse;  // the left click is the weapon and the wheel click first person (layout B)
 };
-// Layout A: punch H, first person F, weapon U, items 1 / 9, weapons 2 / 0, pause Tab, codec Esc
+// Layout A: punch H, first person F, weapon U, items 1 / 9, weapons 2 / 0, pause Tab, codec Esc,
+// lower the weapon N (the Master Collection's ready / unready)
 constexpr KbmKeys kLayoutA{SDL_SCANCODE_H,
                            SDL_SCANCODE_F,
                            SDL_SCANCODE_U,
@@ -829,9 +865,10 @@ constexpr KbmKeys kLayoutA{SDL_SCANCODE_H,
                            {SDL_SCANCODE_2, SDL_SCANCODE_0},
                            SDL_SCANCODE_TAB,
                            {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_UNKNOWN},
+                           SDL_SCANCODE_N,
                            false};
 // Layout B: punch F, first person C (or the wheel click), weapon the left click, items Q, weapons R,
-// pause 2, codec 1 / Tab
+// pause 2, codec 1 / Tab, lower the weapon the right click
 constexpr KbmKeys kLayoutB{SDL_SCANCODE_F,
                            SDL_SCANCODE_C,
                            SDL_SCANCODE_UNKNOWN,
@@ -839,6 +876,7 @@ constexpr KbmKeys kLayoutB{SDL_SCANCODE_F,
                            {SDL_SCANCODE_R, SDL_SCANCODE_UNKNOWN},
                            SDL_SCANCODE_2,
                            {SDL_SCANCODE_1, SDL_SCANCODE_TAB},
+                           SDL_SCANCODE_UNKNOWN,
                            true};
 constexpr float kWalk = 0.4f;  // Left Shift: the stick's share (Snake walks)
 // first-person view: the game turns 38 units (of 4096 a circle) a frame at a clamped stick of 59 and in
@@ -948,7 +986,7 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     } else if (!focus) {
         mdx = mdy = 0.f;
     }
-    const bool lmb = button(-1, SDL_BUTTON_LMASK), mmb = button(-3, SDL_BUTTON_MMASK);
+    const bool lmb = button(-1, SDL_BUTTON_LMASK), mmb = button(-3, SDL_BUTTON_MMASK), rmb = button(-2, SDL_BUTTON_RMASK);
     static const SDL_Scancode kWatched[] = {SDL_SCANCODE_W,      SDL_SCANCODE_A,      SDL_SCANCODE_S,         SDL_SCANCODE_D,
                                             SDL_SCANCODE_SPACE,  SDL_SCANCODE_E,      SDL_SCANCODE_RETURN,    SDL_SCANCODE_BACKSPACE,
                                             SDL_SCANCODE_I,      SDL_SCANCODE_J,      SDL_SCANCODE_K,         SDL_SCANCODE_L,
@@ -956,7 +994,7 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     bool used = lmb || mmb || std::fabs(mdx) + std::fabs(mdy) > 3.f;
     for (SDL_Scancode sc : kWatched) used |= key(sc);
     for (SDL_Scancode sc : {k.punch, k.first, k.weapon, k.items[0], k.items[1], k.weapons[0], k.weapons[1], k.pause, k.codec[0],
-                            k.codec[1], SDL_SCANCODE_H})
+                            k.codec[1], k.lower, SDL_SCANCODE_H})
         used |= key(sc);
     if (used != padActive && (used || padActive)) {
         const bool now = used;
@@ -980,12 +1018,17 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     const bool pausePressed = pause && !pauseWas, codecPressed = codecKey && !codecWas;
     pauseWas = pause;
     codecWas = codecKey;
+    static bool lowerWas = false;  // the lower key: a press (lowerWeapon)
+    const bool lower = key(k.lower) || (k.mouse && rmb);
+    if (lower && !lowerWas && s_kbmActive) s_kbmLower = true;
+    lowerWas = lower;
     if (menu) return;  // (the menu has them; port 1 is left alone)
     if (p.err != PAD_ERR_NONE) {  // (no controller: the keyboard is port 1's)
         p = PADStatus{};
         p.err = PAD_ERR_NONE;
     }
-    // WASD: the control stick (full on the diagonal too: the game's octagon), Left Shift walks
+    // WASD: the control stick (a diagonal as a stick's full push there: the game clamps it to 39, 39 of
+    // its circle, and Run on diagonals squares it so Snake runs - hle_game.cpp), Left Shift walks
     float x = float(key(SDL_SCANCODE_D)) - float(key(SDL_SCANCODE_A)), y = float(key(SDL_SCANCODE_W)) - float(key(SDL_SCANCODE_S));
     if (x != 0.f || y != 0.f) {
         const float n = std::sqrt(x * x + y * y), m = key(SDL_SCANCODE_LSHIFT) ? kWalk : 1.f;
@@ -1049,6 +1092,10 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
 
 void codecPress() {
     if (s_pulse.frame < 0) startPulse(PAD_BUTTON_START, PAD_BUTTON_A, "View: codec");
+}
+
+void pausePress() {
+    if (s_pulse.frame < 0) startPulse(PAD_BUTTON_START, PAD_BUTTON_B, "pause");
 }
 
 bool kbmPromptsInUse() { return settings::get().keyboardLayout != 2 && s_kbmActive; }
@@ -1122,6 +1169,7 @@ void poll() {
         }
     if (s_pads) mgs2Layout(st[0], muted);
     if (s_pads) kbmApply(st[0], muted, padActive);
+    if (s_pads) lowerWeapon(st[0], muted);
     const bool pulsing = s_pulse.frame >= 3 && s_pulse.frame < 10;
     applyPulse(st[0]);
     if (s_layoutTestLog >= 0 || (s_layoutTestAt >= 0 && pulsing && s_pulse.frame == 6)) {

@@ -422,4 +422,6 @@ void resetDefaults(bool pad) {
     settings::save();
 }
 
+void run(int action) { fire(action); }
+
 }  // namespace rt::hotkeys

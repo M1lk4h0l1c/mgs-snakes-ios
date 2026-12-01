@@ -23,6 +23,7 @@
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_misc.h>
 #include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_touch.h>
 #include <SDL3/SDL_video.h>
 #include <aurora/aurora.h>
 #include <aurora/input.hpp>
@@ -730,6 +731,23 @@ bool enumRow(const char* text, E& value, const char* (*name)(E), const char* hel
 
 void infoRow(const char* text, const std::string& value, const char* help, ImU32 col);  // (below)
 
+// the aspect ratios in the menu's order, narrowest to widest, then Match window (the stored
+// numbers have 48:9 after Match window: it came later)
+bool aspectRow(const char* text, settings::Aspect& value, const char* help) {
+    using settings::Aspect;
+    static constexpr Aspect kOrder[] = {Aspect::R4_3,  Aspect::R16_9, Aspect::R16_10, Aspect::R21_9,
+                                        Aspect::R32_9, Aspect::R48_9, Aspect::Window};
+    constexpr int n = int(sizeof kOrder / sizeof kOrder[0]);
+    int cur = 0;
+    for (int i = 0; i < n; i++)
+        if (kOrder[i] == value) cur = i;
+    const bool sel = rowBegin(text, help);
+    const int next = choiceStep(cur, n, selector(text, settings::aspectName(value), cur > 0, cur < n - 1, sel), sel);
+    if (next == cur) return false;
+    value = kOrder[next];
+    return true;
+}
+
 bool fpsRow(const char* text, int& fps, const char* help) {
     if (!settings::kGameHighFps) {  // (60 only for now: see settings.h kGameHighFps)
         infoRow(text, "60 FPS",
@@ -992,6 +1010,7 @@ void heading(const char* text) {
 // pages
 // ---------------------------------------------------------------------------------------
 bool s_changed = false, s_display = false;
+float s_touchScroll = 0.f;  // points a finger dragged the page since the last frame (menuTouchScroll)
 bool s_confirmQuit = false;   // quitting asks for a second press
 bool s_confirmReset = false;  // so does resetting
 bool s_confirmLauncher = false;  // and going back to the launcher
@@ -1215,7 +1234,9 @@ void pageGame(settings::Settings& s) {
     }
     heading("GAMEPLAY");
     if (toggleRow("Fast loading", s.fastDisc,
-                  "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner."))
+                  "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner. What the game "
+                  "streams as it plays (cutscenes, the credits' movie, music and voices) still comes at the drive's "
+                  "speed: the game is timed for it (faster, it crashed in the credits)."))
         s_changed = true;
     if (toggleRow("Vent silhouette", s.crawlShade,
                   "Crawling into a vent or under a wall, the game darkens the first-person view toward the edges of "
@@ -1316,18 +1337,22 @@ void pageDisplay(settings::Settings& s) {
             s_changed = s_display = true;
         }
     }
-    if (enumRow("Aspect ratio", s.aspect, settings::aspectName,
-                "Widescreen widens the 3D view and fills the screen in cutscenes. At most 32:9: a wider window "
-                "gets bars at the sides."))
+    if (aspectRow("Aspect ratio", s.aspect,
+                  "Widescreen widens the 3D view and fills the screen in cutscenes. At most 48:9 (three screens "
+                  "side by side): a wider window gets bars at the sides."))
         s_changed = s_display = true;
     if (toggleRow("HUD at screen edges", s.hudEdges, "Widescreen: the radar and other HUD pieces sit at the edges of the screen."))
         s_changed = true;
     if (toggleRow("Fill menu backgrounds", s.tileMenus,
                   "Widescreen: the menus' panel backgrounds repeat into the sides of the screen."))
         s_changed = true;
-    if (toggleRow("CRT gamma correction", s.colorCorrection,
-                  "Adjusts gamma and color levels to more closely match how the game would have been seen on a CRT TV."))
-        s_changed = s_display = true;
+    if (percentRow("CRT gamma correction", s.crtGamma,
+                   "Gamma and colors closer to how the game looked on a CRT TV (component video into a calibrated "
+                   "Sony PVM, as MGSHDFix does for the Master Collection). 100% is that filter, 0% is off, more is stronger.",
+                   0, 200, 5)) {
+        AuroraSetColorCorrection(float(s.crtGamma) / 100.f);  // (live while the bar moves)
+        s_changed = true;
+    }
     if (toggleRow("Dither pattern", s.gameDither,
                   "The game blends a dither pattern over the picture, made for the GameCube's 640x480. At higher "
                   "resolutions it shows as a grid over smooth gradients. Off, like Dolphin's \"Disable Dithering\" code."))
@@ -2647,6 +2672,50 @@ void pageMods(settings::Settings& s) {
     status();
 }
 
+// a touch screen to play on: a phone or tablet, a Windows touch screen (R2_TOUCH=1: any)
+bool touchScreen() {
+#ifdef __ANDROID__
+    return true;
+#else
+    static const bool forced = envFlag("R2_TOUCH");
+    int n = 0;
+    SDL_TouchID* ids = SDL_GetTouchDevices(&n);
+    SDL_free(ids);
+    return forced || n > 0;
+#endif
+}
+
+void setOpen(bool open);  // (below)
+
+// CONTROLS: the on-screen touch controls (gfx/touch.cpp)
+void pageTouch() {
+    settings::Settings& st = settings::get();
+    heading("TOUCH CONTROLS");
+    if (toggleRow("On-screen controls", st.touchControls,
+                  "Buttons over the picture for playing by touch. They show when the screen is touched and hide while a "
+                  "controller or the keyboard is used."))
+        s_changed = true;
+    if (percentRow("Size", st.touchSize, "How big the on-screen controls are (each one can be sized on its own in Arrange controls).", 60, 160, 10))
+        s_changed = true;
+    if (percentRow("Opacity", st.touchOpacity, "How much of the picture shows through the on-screen controls.", 20, 100, 5))
+        s_changed = true;
+    if (s_launcher) {
+        infoRow("Arrange controls", "IN GAME", "Start the game, then open this page with the menu button: the controls are arranged over the picture.", kDim);
+    } else if (buttonRow("Arrange controls", "ARRANGE",
+                         "Move, size or hide each control over the picture: drag one to move it; tap one, then SMALLER, BIGGER or "
+                         "HIDE. DONE (or Back) keeps the layout.")) {
+        setOpen(false);
+        touchEditStart();
+    }
+    if (buttonRow("Default layout", st.touchLayout.empty() ? "AS IS" : "RESET",
+                  "Every on-screen control back where it started, at its first size, and shown.")) {
+        if (!st.touchLayout.empty()) {
+            touchLayoutReset();
+            toast("TOUCH CONTROLS: THE DEFAULT LAYOUT");
+        }
+    }
+}
+
 void pageControls() {
     const auto rows = controlRows();
     finishCapture(rows);
@@ -2664,6 +2733,7 @@ void pageControls() {
     hotkeys::captureTick();
     if (s_hotkeyWasCapturing && !hotkeys::capturing()) s_navBackTb = tbNow() + kTbClock / 4;  // (its release is no menu press)
     s_hotkeyWasCapturing = hotkeys::capturing();
+    if (touchScreen()) pageTouch();
     heading("BUTTON LAYOUT");
     {
         settings::Settings& st = settings::get();
@@ -2683,11 +2753,26 @@ void pageControls() {
     }
     {
         settings::Settings& st = settings::get();
+        const bool sel = rowBegin("Lower weapon",
+                                  "A click of the stick while holding the weapon puts it down without firing, as L3 does in "
+                                  "the Master Collection. It is the game's own move (Y while holding the weapon button, the "
+                                  "weapon button let go first): the click does both for you. Keyboard: N (layout A) or the "
+                                  "right click (layout B).");
+        static const char* const kNames[] = {"OFF", "L3", "R3", "L3 OR R3"};
+        const int cur = std::clamp(st.lowerWeapon, 0, 3);
+        const int next = choiceStep(cur, 4, selector("lower", kNames[cur], cur > 0, cur < 3, sel), sel);
+        if (next != cur) {
+            st.lowerWeapon = next;
+            s_changed = true;
+        }
+    }
+    {
+        settings::Settings& st = settings::get();
         const bool sel = rowBegin("Keyboard layout",
                                   "The keyboard and mouse as in Metal Gear Solid 2 (Master Collection). Layout B: Space "
                                   "crawl, F punch, E action, left click weapon, wheel click or C first person view, Q / R "
-                                  "items / weapons (tap to switch, hold for the window), 2 pause, 1 or Tab codec. Layout A: "
-                                  "Space crawl, H punch, E action, U weapon, F first person view, 1 / 2 items / weapons, Tab "
+                                  "items / weapons (tap to switch, hold for the window), right click lowers the weapon, 2 pause, 1 or Tab codec. Layout A: "
+                                  "Space crawl, H punch, E action, U weapon, N lowers it, F first person view, 1 / 2 items / weapons, Tab "
                                   "pause, Esc codec. Both: WASD move, Left Shift + WASD walk, I / J / K / L corner view, the "
                                   "mouse looks around in first person; in menus H or Enter confirms, Space or Backspace "
                                   "cancels. GameCube keys: the GameCube buttons as bound below. The game's prompts show "
@@ -2726,6 +2811,11 @@ void pageControls() {
                        "How far the control stick moves before anything happens (round, and the output grows from "
                        "zero at its edge). Raise it if Snake drifts with the stick let go.",
                        0, 50, 1))
+            s_changed = true;
+        if (toggleRow("Run on diagonals", st.diagonalRun,
+                      "On: a full push of the stick runs in every direction, as on the PlayStation 2. Off: as on the "
+                      "GameCube, where a full push straight to a diagonal walks (the stick reaches less far there; a "
+                      "known bug of the original). Works for the keyboard's diagonals too."))
             s_changed = true;
         if (toggleRow("Invert Y axis", st.invertY,
                       "First-person view (RB held, or the GameCube Z button): stick up looks down and down looks up. "
@@ -2953,6 +3043,7 @@ bool s_backDown = false, s_backChord = false;
 // a short message at the top of the screen (save states)
 std::string s_toast;
 u64 s_toastTb = 0;
+double s_toastSecs = 2.5;
 
 // a small key cap: the button that does something here
 void keyCap(ImDrawList* dl, ImVec2 c, const char* text, bool lit) {
@@ -3138,6 +3229,10 @@ bool drawMenu(settings::Settings& s, float t) {
             if (s_row > 0) s_rowSel[s_section] = std::clamp(s_rowSel[s_section], 0, s_row - 1);
         }
         s_browseLeft = false;
+        if (s_touchScroll != 0.f) {  // a finger dragging the page (touch.cpp): it follows the finger
+            ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() - s_touchScroll, 0.f, ImGui::GetScrollMaxY()));
+            s_touchScroll = 0.f;
+        }
         ImGui::EndChild();
 
         ImGui::PopStyleVar(2);
@@ -3358,6 +3453,8 @@ void setOpen(bool open) {
 // interface
 // ---------------------------------------------------------------------------------------
 bool menuOpen() { return s_open; }
+void menuTouchScroll(float dy) { s_touchScroll += dy; }
+void* menuFontHandle() { return s_font; }
 bool launcherShowing() { return s_launcher; }
 
 void launcherOpen() {
@@ -3521,6 +3618,7 @@ void menuImGuiInit(const void*) {
 
 void menuEvent(const void* p) {
     const SDL_Event& e = *static_cast<const SDL_Event*>(p);
+    if (touchEditing()) return;  // Arrange controls takes the back key (gfx/touch.cpp)
     if (rebindingNow()) return;  // rebinding takes these
     if (s_launcher) {  // no opening or closing: Esc only leaves the folder browser / the disc page
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE && !s_textEditing) menuStepBack();
@@ -3573,13 +3671,14 @@ void menuEvent(const void* p) {
     }
 }
 
-void toast(const std::string& text) {
+void toast(const std::string& text, double seconds) {
     s_toast = text;
     s_toastTb = tbNow();
+    s_toastSecs = std::max(seconds, 1.0);
 }
 
 // The aspect Aurora renders at: the setting's, or the window's (-1) up to settings::kMaxAspect -
-// a wider window gets a fixed 32:9 frame with bars at the sides.
+// a wider window gets a fixed 48:9 frame with bars at the sides.
 static float s_appliedAspect = 0.f;
 
 static float displayAspect() {
@@ -3624,7 +3723,7 @@ void applyDisplaySettings() {
     applyDisplayAspect();
     AuroraSetUberShaders(uberShaderMode());
     AuroraSetForcedAnisotropy(u16(s.anisotropy));  // (Aurora patch 0030)
-    AuroraSetColorCorrection(s.colorCorrection);
+    AuroraSetColorCorrection(float(s.crtGamma) / 100.f);  // (Aurora patches 0054, 0057)
     applyLetterboxFill();
     if (SDL_Window* w = aurora_get_window()) {
         const bool full = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -3678,7 +3777,7 @@ void drawShaderProgress(u32 done, u32 total, u64 texDone, u64 texTotal, u64 texB
 void menuDraw() {
     // widescreen: the game's cameras take the aspect the frame is rendered at (so they also cull
     // for it); 4:3 restores the original
-    applyDisplayAspect();  // match window: a resize may cross the 32:9 limit
+    applyDisplayAspect();  // match window: a resize may cross the 48:9 limit
     {
         u32 w = 0, h = 0;
         AuroraGetRenderSize(&w, &h);
@@ -3748,14 +3847,16 @@ void menuDraw() {
               IM_COL32(5, 16, 10, 170), IM_COL32(2, 7, 4, 190), alpha(kGold, 140), 1.f);
         drawText(fg, s_font, px, at, kGold, buf, 2.f * ui);
     }
-    // save state messages: 2.5 s at the top, fading out
+    // save state messages: 2.5 s at the top (or as long as asked), fading out over the last half second
     if (!s_toast.empty()) {
         const double age = double(now - s_toastTb) / double(kTbClock);
-        if (age < 2.5) {
-            const float a = age < 2.0 ? 1.f : float((2.5 - age) / 0.5);
+        if (age < s_toastSecs) {
+            const float a = age < s_toastSecs - 0.5 ? 1.f : float((s_toastSecs - age) / 0.5);
             const float px = 24.f * ui;
             const float tw = textWidth(s_font, px, s_toast.c_str(), 3.f * ui);
-            const ImVec2 c(io.DisplaySize.x * 0.5f, 64.f * ui);
+            // (under the touch controls' top row while they show)
+            const float y = touchShown() ? 0.24f * std::min(io.DisplaySize.x, io.DisplaySize.y) : 64.f * ui;
+            const ImVec2 c(io.DisplaySize.x * 0.5f, y);
             const ImVec2 pa(c.x - tw * 0.5f - 22.f * ui, c.y - px * 0.5f - 12.f * ui),
                 pb(c.x + tw * 0.5f + 22.f * ui, c.y + px * 0.5f + 12.f * ui);
             panel(fg, pa, pb, 10.f * ui, alpha(IM_COL32(6, 20, 12, 255), int(225 * a)), alpha(IM_COL32(2, 7, 4, 255), int(235 * a)),

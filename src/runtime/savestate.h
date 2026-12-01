@@ -122,7 +122,7 @@ void bridgeSaveState(state::Writer& w);
 void bridgeLoadState(state::Reader& r);
 void bridgeAfterLoad();  // on the guest's fiber: the register state goes to Aurora again
 void gpuDrain();         // Aurora has read everything sent (before guest memory changes under it)
-void toast(const std::string& text);  // a short message on screen (menu.cpp)
+// (toast: runtime.h)
 }  // namespace gfx
 namespace audio {
 void flush();  // drop queued output (a state was loaded)

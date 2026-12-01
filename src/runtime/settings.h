@@ -9,16 +9,16 @@ namespace rt::settings {
 
 enum class Resolution : int { Window = 0, X1, X2, X3, X4K, Count };  // internal (EFB) resolution
 // settings.ini keeps the numbers of the old list: 0 4:3, 1 16:9, 2 16:10, 3 21:9, 4 (was 32:9:
-// 32:9 again), 5 match the window
-enum class Aspect : int { R4_3 = 0, R16_9, R16_10, R21_9, R32_9, Window, Count };  // (stored as these numbers)
+// 32:9 again), 5 match the window, 6 48:9 (added later: the menu lists it before Match window)
+enum class Aspect : int { R4_3 = 0, R16_9, R16_10, R21_9, R32_9, Window, R48_9, Count };  // (stored as these numbers)
 // gyro aiming (gyro.cpp): when the controller's gyro steers. Held / Paused / Toggle use gyroButton.
 enum class GyroMode : int { Off = 0, Always, Held, Toggle, Paused, Count };
 
-// The widest aspect the game is rendered at: 32:9 (5120x1440 / 7680x2160 panels). A wider window
-// gets a 32:9 frame with bars at the sides. (Red Two stopped at 21:9 because Rogue Leader's own
-// VM pager ran out of ARAM slots for the wider view; the SDK VM library here has a fixed backing
-// store for all of its virtual memory, so a wider view only swaps more.)
-inline constexpr float kMaxAspect = 32.f / 9.f;
+// The widest aspect the game is rendered at: 48:9 (three 16:9 screens side by side: 5760x1080,
+// 7680x1440). A wider window gets a 48:9 frame with bars at the sides. (Red Two stopped at 21:9
+// because Rogue Leader's own VM pager ran out of ARAM slots for the wider view; the SDK VM library
+// here has a fixed backing store for all of its virtual memory, so a wider view only swaps more.)
+inline constexpr float kMaxAspect = 48.f / 9.f;
 
 // The game's button prompts (gfx/button_icons.cpp): Auto shows PlayStation symbols while port 1's
 // controller is a PlayStation one and Xbox buttons otherwise; Xbox / PlayStation always those;
@@ -72,12 +72,17 @@ struct Settings {
     // mouse), 1 its layout A (keyboard; the mouse looks in first person), 2 the GameCube buttons as bound
     // (the Controls page's keyboard rows). mouseSpeed: first-person mouse look, percent of the default.
     int keyboardLayout = 0;
+    // lowering a drawn weapon without firing (the game: Y pressed with A held, A let go first): a
+    // controller's stick click does it, as the Master Collection's L3 - 0 off, 1 L3, 2 R3, 3 either
+    int lowerWeapon = 1;
     int mouseSpeed = 100;  // 25..400
     bool tileMenus = true;  // widescreen: menu backgrounds continue into the sides
     // The game's own dither: a screen-space texture blended over every frame, sized for 640x480;
     // above that it shows as a coarse grid (the Hoth sky). Off like Dolphin's "Disable Dithering" code.
     bool gameDither = false;
-    bool colorCorrection = true;
+    // CRT gamma correction when presenting, percent: 100 the full filter (MGSHDFix's for the Master
+    // Collection: component video into a calibrated Sony PVM), 0 off, up to 200 stronger
+    int crtGamma = 100;
     int fps = 60;  // 60, 90, 120 or 144: the emulated retrace rate
     bool showFps = false;
     // Multisample anti-aliasing: 1 (off) or 4 samples (WebGPU allows no other count); Aurora sets
@@ -173,6 +178,13 @@ struct Settings {
     // First-person view (Z / RB held): stick up looks down and down looks up (Red Two's Invert Y,
     // its issue #59). Not in the crawl view, where up crawls ahead (input.cpp poll).
     bool invertY = false;
+    // A full push of the control stick runs in every direction (hle_game.cpp hle_PADClampCircle).
+    // The game clamps the stick to a circle, and its engine (MGS2's, made for a PS2 stick that
+    // reaches its corners) runs only when one direction reads near full: at a diagonal the circle
+    // gives 177 of 255 on each and Snake walks - a known bug of the original (issue #12; speedrunners
+    // use the D-pad). On: each main stick goes from the circle to a square after the clamp, in the
+    // same direction. Off: as on a GameCube.
+    bool diagonalRun = true;
     // Gyro aiming (gyro.cpp): turning and tilting the controller (the Steam Deck itself, a
     // DualSense, a Switch Pro Controller) turns the view in first person, on top of the stick. The
     // button is an SDL gamepad button name (misc3 is the Deck's left stick touch; "touch" a finger
@@ -182,6 +194,12 @@ struct Settings {
     std::string gyroButton = "misc3";
     int gyroSpeedX = 100, gyroSpeedY = 100;
     bool gyroInvertY = false;
+    // on-screen touch controls (gfx/touch.cpp; phones and tablets): shown after a touch; size and
+    // opacity in percent; the arranged layout ("" = the default): "<control>=<x>,<y>,<scale>[,hidden]"
+    // for each control the player moved, ';' between - x / y as fractions of the screen's width / height
+    bool touchControls = true;
+    int touchSize = 100, touchOpacity = 100;  // 60..160, 20..100
+    std::string touchLayout;
     // save states (savestate.cpp): the slot the hotkeys use, and the hotkeys (hotkeys.cpp), each a
     // combination held together: controller buttons by SDL name, keys by SDL key name, " + "
     // between them; empty = none
@@ -205,6 +223,7 @@ const char* resolutionName(Resolution r);
 const char* aspectName(Aspect a);
 const char* buttonPromptsName(ButtonPrompts p);  // as settings.ini writes it
 const char* keyboardLayoutName(int layout);    // as settings.ini writes it (mc_b, mc_a, gamecube)
+const char* lowerWeaponName(int which);        // as settings.ini writes it (off, l3, r3, both)
 const char* gyroModeName(GyroMode m);
 const char* speakersName(Speakers s);  // as settings.ini writes it
 const char* stickCurveName(StickCurve c);  // as settings.ini writes it
