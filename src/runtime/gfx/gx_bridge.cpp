@@ -2150,15 +2150,18 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     // (R2_BACKGROUND, R2_HEADLESS or R2_INPUT) keep their own in build/test_cache, so debugging
     // overrides never leave pipelines in the player's cache (Aurora warms the whole cache at
     // startup: one bad entry crashed every start). R2_CACHE_DIR picks any directory.
-    static std::string cacheDir;
+    // A data folder given (--data, RecompLauncher's {data}): the caches in its cache folder, which
+    // RecompLauncher's backups and cloud saves leave out; input.json and imgui.ini in the folder.
+    static std::string cacheDir, userPath;
     if (const char* dir = getenv("R2_CACHE_DIR")) cacheDir = dir;
     else if (envFlag("R2_BACKGROUND") || envFlag("R2_HEADLESS") || getenv("R2_INPUT")) cacheDir = "build/test_cache/";
+    else if (mods::dataDirGiven()) cacheDir = mods::userDir() + "cache/", userPath = mods::userDir();
     else if (mods::portable()) cacheDir = mods::userDir();  // (else Aurora's own: %APPDATA%\Twin Snakes Recomp, the same)
     if (!cacheDir.empty()) {
         std::error_code ec;
-        std::filesystem::create_directories(cacheDir, ec);
+        std::filesystem::create_directories(std::filesystem::path(std::u8string(cacheDir.begin(), cacheDir.end())), ec);
         cfg.cachePath = cacheDir.c_str();
-        cfg.userPath = cacheDir.c_str();  // controller/keyboard bindings (input.json) too
+        cfg.userPath = userPath.empty() ? cacheDir.c_str() : userPath.c_str();  // controller/keyboard bindings (input.json) too
     }
     cfg.desiredBackend = BACKEND_AUTO;
     msaaCheckBegin();  // (a start with 4x MSAA that froze last time: off now)
@@ -2209,11 +2212,13 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     cfg.imGuiInitCallback = [](const AuroraWindowSize* size) { menuImGuiInit(size); };
     // Controllers keep working when the window is not focused (SDL drops their events
     // otherwise, and a window started from another program often opens unfocused). Not for
-    // automated runs: someone's controller must not steer a scripted test (R2_BG_PADS=0/1
-    // overrides).
+    // automated runs: someone's controller must not steer a scripted test, and not under
+    // RecompLauncher, whose overlay uses the controller too (its guide asks games to leave it off)
+    // (R2_BG_PADS=0/1 overrides).
     const char* bgPads = getenv("R2_BG_PADS");
     cfg.allowJoystickBackgroundEvents = bgPads ? *bgPads == '1'
-                                               : !envFlag("R2_BACKGROUND") && !envFlag("R2_HEADLESS") && !getenv("R2_INPUT");
+                                               : !envFlag("R2_BACKGROUND") && !envFlag("R2_HEADLESS") && !getenv("R2_INPUT") &&
+                                                     !getenv("RECOMPLAUNCHER");
     cfg.logLevel = envFlag("R2_AURORA_DEBUG") ? LOG_DEBUG : LOG_INFO;
     {
         const char* t = getenv("R2_GX_THREAD");

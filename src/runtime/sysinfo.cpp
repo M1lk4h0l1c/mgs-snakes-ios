@@ -184,7 +184,9 @@ void logStart() {
     const char* package = "built from source";
 #endif
 #ifdef _WIN32
-    const std::string pkg = std::string(package) + (mods::portable() ? ", portable (user folder next to the program)" : ", installed");
+    const std::string pkg = std::string(package) + (mods::dataDirGiven() ? ", its data in the folder given (--data or RecompLauncher's)"
+                                                     : mods::portable() ? ", portable (user folder next to the program)"
+                                                                        : ", installed");
 #elif defined(__APPLE__)
     const std::string pkg = std::string(package) + ", macOS app";
 #else

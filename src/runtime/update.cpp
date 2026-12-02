@@ -666,6 +666,7 @@ Status status() {
 }
 
 void install() {
+    if (launcherManaged()) return;  // (RecompLauncher installs new versions)
     {
         std::lock_guard lk(s_mutex);
         if (!s_status.canInstall || (s_status.phase != Phase::Available && s_status.phase != Phase::Failed)) return;

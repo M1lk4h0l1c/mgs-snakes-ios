@@ -1208,13 +1208,15 @@ void pageGame(settings::Settings& s) {
                                "with this switch in the in-game menu (F1 or the controller's Back)."
                              : "On: Twin Snakes Recomp opens the launcher before the game starts. Off: straight into the game."))
         s_changed = true;
-    {
-        std::string help = std::string(update::launcherManaged()
-                                           ? "Started from RecompLauncher, which installs new versions itself: this applies only when "
-                                             "Twin Snakes Recomp is started without it. This is Twin Snakes Recomp "
-                                           : "At start, Twin Snakes Recomp asks GitHub whether a newer version is out, and offers it at "
+    if (update::launcherManaged()) {  // (started from RecompLauncher: it installs new versions)
+        const std::string help = std::string("RecompLauncher keeps Twin Snakes Recomp up to date: it installs new versions itself. "
+                                             "This is Twin Snakes Recomp ") +
+                                 update::version() + ".";
+        infoRow("Updates", "RECOMPLAUNCHER", help.c_str(), kText);
+    } else {
+        const std::string help = std::string("At start, Twin Snakes Recomp asks GitHub whether a newer version is out, and offers it at "
                                              "the top of this page. Off: it never asks. This is Twin Snakes Recomp ") +
-                           update::version() + ".";
+                                 update::version() + ".";
         if (toggleRow("Check for updates", s.checkUpdates, help.c_str())) {
             s_changed = true;
             if (s.checkUpdates) update::check();
@@ -1979,7 +1981,7 @@ void browseOpen(const std::string& dir) {
             if (s_browseMode != BrowseMode::Disc || !it->is_regular_file(e2)) continue;
             std::string ext = u8str(it->path().extension());
             for (auto& ch : ext) ch = char(tolower(static_cast<unsigned char>(ch)));
-            if (ext != ".iso" && ext != ".gcm" && ext != ".rvz" && ext != ".wia") continue;
+            if (ext != ".iso" && ext != ".gcm" && ext != ".rvz" && ext != ".wia" && ext != ".gcz") continue;
             BrowseEntry e{name, path};
             e.file = true;
             std::string what;
@@ -2217,7 +2219,7 @@ std::string s_dialogFile, s_dialogErrorText;
 
 void discDialogOpen(int slot) {
     if (s_dialogOpen) return;
-    static const SDL_DialogFileFilter filters[] = {{"GameCube disc images (.iso, .gcm, .rvz, .wia)", "iso;gcm;rvz;wia"},
+    static const SDL_DialogFileFilter filters[] = {{"GameCube disc images (.iso, .gcm, .rvz, .wia, .gcz)", "iso;gcm;rvz;wia;gcz"},
                                                    {"All files", "*"}};
     // (in that disc's folder, else the other disc's, else Downloads)
     std::string start = discFolder(slot);
@@ -2363,7 +2365,7 @@ void pageDisc() {
     ImGui::Dummy(ImVec2(0, 8.f * s_ui));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kDim));
     ImGui::TextWrapped("Twin Snakes Recomp plays from your own disc images of Metal Gear Solid: The Twin Snakes for the "
-                       "GameCube (USA, GGSEA4, revision 0): .iso, .gcm, .rvz or .wia files, as Dolphin uses them. The game "
+                       "GameCube (USA, GGSEA4, revision 0): .iso, .gcm, .rvz, .wia or .gcz files, as Dolphin uses them. The game "
                        "starts from disc 1 and asks for disc 2 near the middle of the story; Twin Snakes Recomp changes to "
                        "it by itself. The two can be in different folders. Choose them once; Twin Snakes Recomp remembers "
                        "where they are.");
@@ -2418,7 +2420,7 @@ void pageBrowse(settings::Settings& s) {
     for (const BrowseEntry& e : s_browseList) images += e.file;
     if (disc) {
         heading("DISC IMAGES");
-        if (!images) ImGui::TextDisabled("No .iso, .gcm, .rvz or .wia files here.");
+        if (!images) ImGui::TextDisabled("No .iso, .gcm, .rvz, .wia or .gcz files here.");
         if (!s_discError.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, vec(kAmber));
             ImGui::TextWrapped("%s", s_discError.c_str());

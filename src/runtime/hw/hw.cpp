@@ -759,6 +759,14 @@ std::string cardImagePath(int slot) {
     if (slot != 0) return {};
     const char* env = getenv("R2_CARD_A");
     if (env && *env) return env;
+    // a data folder given (--data, RecompLauncher's {data}): its saves folder, whatever the platform
+    if (mods::dataDirGiven()) {
+#ifdef _WIN32
+        return mods::userDir() + "saves\\GGSEA4_A.raw";
+#else
+        return mods::userDir() + "saves/GGSEA4_A.raw";
+#endif
+    }
 #ifndef _WIN32
     // Linux (an AppImage starts in any folder): saves/ of the working folder if it has the card,
     // else the user data folder's (~/.local/share/Twin Snakes Recomp/saves/)
