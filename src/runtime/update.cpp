@@ -640,12 +640,19 @@ void init() {
             s.pageUrl = std::string("https://github.com/gminustwo/mgs-snakes/releases/tag/v") + version();
         });
     }
+    if (launcherManaged()) {
+        logf("update", "started from RecompLauncher: it installs new versions (no update check here)");
+        return;
+    }
     const bool automated = envFlag("R2_BACKGROUND") || envFlag("R2_HEADLESS") || getenv("R2_INPUT");
     if ((automated && !envFlag("R2_UPDATE_CHECK")) || !settings::get().checkUpdates) return;
     check();
 }
 
+bool launcherManaged() { return getenv("RECOMPLAUNCHER") != nullptr; }
+
 void check() {
+    if (launcherManaged()) return;
     if (s_busy.exchange(true)) return;
     set([](Status& s) {
         if (s.phase != Phase::Updated) s.phase = Phase::Checking;

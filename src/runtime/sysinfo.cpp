@@ -110,12 +110,28 @@ bool contains(const std::string& s, const char* w) {
     return a.find(w) != std::string::npos;
 }
 
+// An environment variable's value for the log: short, printable (RecompLauncher's version and mode)
+std::string envText(const char* name) {
+    std::string v;
+    if (const char* e = getenv(name))
+        for (const char* p = e; *p && v.size() < 40; p++) v += (*p >= 0x20 && *p < 0x7F) ? *p : '?';
+    return v;
+}
+
 std::string startedBy() {
     const std::string parent = parentName();
     const bool steam = getenv("SteamGameId") || getenv("SteamAppId") || getenv("SteamClientLaunch") || contains(parent, "steam");
-    std::string how = steam ? "through Steam (Steam Input may sit between the controllers and the game)"
-                      : contains(parent, "recomplauncher") ? "through RecompLauncher"
-                                                           : "directly";
+    // RecompLauncher sets RECOMPLAUNCHER=1 for what it starts (with its version and desktop / bigpicture
+    // mode), also when it runs from Steam itself
+    std::string how;
+    if (getenv("RECOMPLAUNCHER") || contains(parent, "recomplauncher")) {
+        how = "through RecompLauncher";
+        if (const std::string v = envText("RECOMPLAUNCHER_VERSION"); !v.empty()) how += " " + v;
+        if (const std::string m = envText("RECOMPLAUNCHER_MODE"); !m.empty()) how += ", " + m + " mode";
+        if (steam) how += ", itself started through Steam (Steam Input may sit between the controllers and the game)";
+    } else {
+        how = steam ? "through Steam (Steam Input may sit between the controllers and the game)" : "directly";
+    }
     if (!parent.empty()) how += " (parent " + parent + ")";
     return how;
 }

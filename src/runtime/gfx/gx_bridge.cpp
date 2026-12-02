@@ -171,6 +171,7 @@ void pollEvents() {
                 const bool full = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;
                 SDL_SetWindowFullscreen(w, !full);
                 settings::get().fullscreen = !full;
+                settings::get().fullscreenSession = false;  // (the player's own choice from now on)
                 settings::save();
             }
         }
@@ -224,14 +225,15 @@ void precompileShaders() {
 // before anything of the game runs. On by default (settings::launcher, the first page's "Show
 // launcher at start"); R2_LAUNCHER=1/0 overrides (a restart sets it: a reset goes straight into
 // the game, "Back to launcher" here), then automated runs skip it, then --launcher /
-// --no-launcher, then the setting. Aurora is up meanwhile: its workers build the cached
-// pipelines and prefetch textures while the player looks at the settings.
+// --no-launcher / --play (RecompLauncher's Play: its own page has the settings), then the
+// setting. Aurora is up meanwhile: its workers build the cached pipelines and prefetch textures
+// while the player looks at the settings.
 bool launcherWanted(int argc, char** argv) {
     if (const char* e = getenv("R2_LAUNCHER"); e && *e) return *e == '1';
     if (envFlag("R2_BACKGROUND") || envFlag("R2_HEADLESS") || getenv("R2_INPUT") || envFlag("R2_MENU")) return false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--launcher")) return true;
-        if (!strcmp(argv[i], "--no-launcher")) return false;
+        if (!strcmp(argv[i], "--no-launcher") || !strcmp(argv[i], "--play")) return false;
     }
     return settings::get().launcher;
 }
@@ -2221,7 +2223,7 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     cfg.mem1Size = 0;
     cfg.mem2Size = 0;
     if (envFlag("R2_HEADLESS")) cfg.surface.type = AURORA_SURFACE_HEADLESS;
-    cfg.startFullscreen = settings::get().fullscreen;
+    cfg.startFullscreen = settings::fullscreenNow();
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--fullscreen")) cfg.startFullscreen = settings::get().fullscreen = true;
     // R2_BACKGROUND: automated runs - the window opens behind everything without taking focus

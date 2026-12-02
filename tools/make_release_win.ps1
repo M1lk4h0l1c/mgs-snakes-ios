@@ -49,6 +49,8 @@ Twin Snakes Recomp folder (on another drive, a NAS, a USB stick) and it comes al
 Updating: unzip the new version, then copy this folder over the new one's.
 "@ | Set-Content -Encoding utf8 (Join-Path $stage "user\README.txt")
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $stage "LICENSE.txt")
+# RecompLauncher's profile (setup, settings, saves): next to the program, at the top of the zip's folder
+Copy-Item (Join-Path $root "recomplauncher.json") $stage
 # The starter shader list (tools\make_shader_seed.py): Aurora merges it into the player's shader
 # cache at every start, so a new install compiles those shaders before the game begins.
 $seed = Join-Path $root "build\initial_pipeline_cache.db"
@@ -69,7 +71,12 @@ Your own disc images
   them on the launcher's disc page (type or paste a path, the file dialog, or the built-in
   browser). Twin Snakes Recomp remembers them, and disc 2 next to disc 1 is found by itself. The
   change of discs happens by itself too. Discs next to mgs_snakes.exe are found by themselves;
-  --disc "<path>" overrides disc 1 for one start.
+  --disc "<path>" overrides disc 1 for one start (--disc2 "<path>" disc 2).
+
+RecompLauncher
+  Twin Snakes Recomp can also be set up and started from RecompLauncher: it asks for the two
+  discs, shows the settings on the game's page, backs up the memory card and installs new versions
+  (recomplauncher.json next to mgs_snakes.exe tells it how).
 
 Playing
   F1 or the controller's Back/View button opens the menu: display, controls, cheats,
