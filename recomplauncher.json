@@ -8,15 +8,15 @@
       "id": "disc1",
       "label": "Disc 1",
       "role": "disc",
-      "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia"] }],
+      "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia", "gcz"] }],
       "check": { "ids": ["GGSEA4"] }
     },
     {
       "id": "disc2",
       "label": "Disc 2",
       "role": "disc",
-      "optional": true,
-      "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia"] }],
+
+      "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia", "gcz"] }],
       "check": { "ids": ["GGSEA4"] }
     }
   ],
@@ -34,10 +34,8 @@
       "id": "main",
       "format": "ini",
       "file": [
-        { "path": "{install}/user/settings.ini", "if": "{install}/user" },
-        { "path": "{config}/Twin Snakes Recomp/settings.ini", "if": "{install}/mgs_snakes.exe" },
-        { "path": "{home}/Library/Application Support/Twin Snakes Recomp/settings.ini", "if": "{install}/Twin Snakes Recomp.app" },
-        { "path": "{local}/Twin Snakes Recomp/settings.ini" }
+        { "path": "{data}/settings.ini" }
+
       ]
     }
   ],
@@ -594,50 +592,21 @@
   "groups": [
     { "id": "Cheats", "advanced": true }
   ],
-  "saves": [
-    "{install}/user/saves",
-    "{config}/Twin Snakes Recomp/saves",
-    "{home}/Library/Application Support/Twin Snakes Recomp/saves",
-    "{local}/Twin Snakes Recomp/saves"
-  ],
+  "saves": ["{data}/saves"],
   "folders": {
-    "saves": [
-      { "path": "{install}/user/saves", "if": "{install}/user" },
-      { "path": "{config}/Twin Snakes Recomp/saves", "if": "{install}/mgs_snakes.exe" },
-      { "path": "{home}/Library/Application Support/Twin Snakes Recomp/saves", "if": "{install}/Twin Snakes Recomp.app" },
-      { "path": "{local}/Twin Snakes Recomp/saves" }
-    ],
-    "logs": [
-      { "path": "{install}/user/logs", "if": "{install}/user" },
-      { "path": "{config}/Twin Snakes Recomp/logs", "if": "{install}/mgs_snakes.exe" },
-      { "path": "{home}/Library/Application Support/Twin Snakes Recomp/logs", "if": "{install}/Twin Snakes Recomp.app" },
-      { "path": "{local}/Twin Snakes Recomp/logs" }
-    ],
-    "user": [
-      { "path": "{install}/user", "if": "{install}/user" },
-      { "path": "{config}/Twin Snakes Recomp", "if": "{install}/mgs_snakes.exe" },
-      { "path": "{home}/Library/Application Support/Twin Snakes Recomp", "if": "{install}/Twin Snakes Recomp.app" },
-      { "path": "{local}/Twin Snakes Recomp" }
-    ],
-    "textures": [
-      { "path": "{install}/user/textures", "if": "{install}/user" },
-      { "path": "{config}/Twin Snakes Recomp/textures", "if": "{install}/mgs_snakes.exe" },
-      { "path": "{home}/Library/Application Support/Twin Snakes Recomp/textures", "if": "{install}/Twin Snakes Recomp.app" },
-      { "path": "{local}/Twin Snakes Recomp/textures" }
-    ],
-    "mods": [
-      { "path": "{install}/user/mods", "if": "{install}/user" },
-      { "path": "{config}/Twin Snakes Recomp/mods", "if": "{install}/mgs_snakes.exe" },
-      { "path": "{home}/Library/Application Support/Twin Snakes Recomp/mods", "if": "{install}/Twin Snakes Recomp.app" },
-      { "path": "{local}/Twin Snakes Recomp/mods" }
-    ]
+    "saves": [{ "path": "{data}/saves" }],
+    "logs": [{ "path": "{data}/logs" }],
+    "data": [{ "path": "{data}" }],
+    "textures": [{ "path": "{data}/textures" }],
+    "mods": [{ "path": "{data}/mods" }]
   },
   "actions": [
     { "id": "saves", "label": "Memory card", "help": "The game's saves (GGSEA4_A.raw). Dolphin and Nintendont .raw cards work here too.", "open": "saves" },
     { "id": "logs", "label": "Log folder", "help": "A log for every session, the newest 10 kept: attach the one where the problem happened to a report on GitHub Issues.", "open": "logs" },
-    { "id": "user", "label": "Settings and save states", "help": "settings.ini, the controls, save states, the shader cache and codes.ini.", "open": "user" },
+    { "id": "data", "label": "Settings and save states", "help": "settings.ini, the controls, save states (states), codes.ini and the shader cache (cache).", "open": "data" },
     { "id": "textures", "label": "Texture packs", "help": "Dolphin texture packs for this game: their GGSEA4 folder goes here.", "open": "textures" },
-    { "id": "mods", "label": "Mods", "help": "File mods: a folder per mod with its files laid out like the disc's.", "open": "mods" }
+    { "id": "mods", "label": "Mods", "help": "File mods: a folder per mod with its files laid out like the disc's.", "open": "mods" },
+    { "id": "cache", "label": "Shader cache", "help": "The shaders this PC has compiled. Clearing it only helps if graphics look wrong after an update; they compile again as the game uses them.", "clear": "data/cache" }
   ],
   "exit_codes": {
     "1": "Twin Snakes Recomp stopped with an error. The newest session log (Log folder) says why.",

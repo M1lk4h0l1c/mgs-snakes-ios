@@ -67,7 +67,7 @@ Requirements
 
 Your own disc images
   Twin Snakes Recomp needs your Twin Snakes discs (USA, GGSEA4, revision 0, discs 1 and 2) as
-  .iso, .gcm, .rvz or .wia (Dolphin's formats), wherever they are: start mgs_snakes.exe and choose
+  .iso, .gcm, .rvz, .wia or .gcz (Dolphin's formats), wherever they are: start mgs_snakes.exe and choose
   them on the launcher's disc page (type or paste a path, the file dialog, or the built-in
   browser). Twin Snakes Recomp remembers them, and disc 2 next to disc 1 is found by itself. The
   change of discs happens by itself too. Discs next to mgs_snakes.exe are found by themselves;
@@ -76,7 +76,8 @@ Your own disc images
 RecompLauncher
   Twin Snakes Recomp can also be set up and started from RecompLauncher: it asks for the two
   discs, shows the settings on the game's page, backs up the memory card and installs new versions
-  (recomplauncher.json next to mgs_snakes.exe tells it how).
+  (recomplauncher.json next to mgs_snakes.exe tells it how). Started from it, everything of yours
+  is kept in its recompdata folder instead of user\.
 
 Playing
   F1 or the controller's Back/View button opens the menu: display, controls, cheats,

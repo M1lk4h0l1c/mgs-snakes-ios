@@ -67,11 +67,11 @@ add_executable(mgsrecomp
     src/recompiler/ppc.cpp
     src/common/disc_image.cpp)
 target_compile_definitions(mgsrecomp PRIVATE ${R2_DEFS})
-target_link_libraries(mgsrecomp PRIVATE zstd::libzstd)
+target_link_libraries(mgsrecomp PRIVATE zstd::libzstd ZLIB::ZLIB)
 
 # disc_compare <a> <b>: check the disc image reader (not built by default)
 add_executable(disc_compare EXCLUDE_FROM_ALL src/common/disc_compare.cpp src/common/disc_image.cpp)
-target_link_libraries(disc_compare PRIVATE zstd::libzstd)
+target_link_libraries(disc_compare PRIVATE zstd::libzstd ZLIB::ZLIB)
 
 # --- generated code ---------------------------------------------------------------------
 set(GEN_DIR "${CMAKE_BINARY_DIR}/gen")
@@ -268,9 +268,9 @@ endif()
 target_compile_definitions(mgs_snakes PRIVATE ${R2_DEFS})
 target_compile_options(mgs_snakes PRIVATE ${_r2_arch} ${_r2_fp})
 target_link_libraries(mgs_snakes PRIVATE r2game aurora::core aurora::gx aurora::vi aurora::pad xxHash::xxhash zstd::libzstd
-    rcheevos PNG::PNG nlohmann_json::nlohmann_json)
+    ZLIB::ZLIB rcheevos PNG::PNG nlohmann_json::nlohmann_json)
 if(WIN32)
-    target_link_libraries(mgs_snakes PRIVATE winmm dbghelp winhttp ws2_32 dxgi ZLIB::ZLIB)
+    target_link_libraries(mgs_snakes PRIVATE winmm dbghelp winhttp ws2_32 dxgi)
 elseif(ANDROID)
     # Android: position-independent (save states then load only within a session: the system
     # puts the library anywhere), no stack protector (as the generated code), segments aligned

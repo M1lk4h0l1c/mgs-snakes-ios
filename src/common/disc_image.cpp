@@ -1,8 +1,10 @@
-// GameCube disc images: ISO/GCM and RVZ/WIA. The RVZ/WIA layout follows Dolphin's format
+// GameCube disc images: ISO/GCM, RVZ/WIA and GCZ. The RVZ/WIA layout follows Dolphin's format
 // description (docs/WiaAndRvz.md); no Dolphin code. Only what a GameCube disc needs: no Wii
 // partitions, zstd or no compression (what Dolphin writes by default). Mirrors tools/rvz.py.
+// GCZ (zlib blocks) from its header's layout (class Gcz).
 #include "disc_image.h"
 
+#include <zlib.h>
 #include <zstd.h>
 
 #ifndef _WIN32
@@ -292,6 +294,96 @@ private:
     std::list<uint32_t> order_;
 };
 
+uint32_t le32(const uint8_t* p) { return uint32_t(p[3]) << 24 | uint32_t(p[2]) << 16 | uint32_t(p[1]) << 8 | p[0]; }
+uint64_t le64(const uint8_t* p) { return uint64_t(le32(p + 4)) << 32 | le32(p); }
+
+// GCZ, Dolphin's older compressed format: a 32-byte little-endian header (magic 0xB10BC001, the
+// sub-type, the compressed and the plain size, the block size, the block count), a table of block
+// offsets (bit 63: stored as it is) and one of checksums, then the blocks, each a zlib stream of
+// one block.
+class Gcz final : public Image {
+public:
+    ~Gcz() override {
+        if (f_) fclose(f_);
+    }
+
+    bool init(FILE* f, std::string& error) {
+        f_ = f;
+        uint8_t h[32];
+        if (!seekRead(f_, 0, h, sizeof h) || le32(h) != 0xB10BC001u) return fail(error, "not a GCZ file");
+        packedSize_ = le64(h + 8);
+        size_ = le64(h + 16);
+        block_ = le32(h + 24);
+        const uint32_t n = le32(h + 28);
+        if (block_ == 0 || block_ > (16u << 20) || n == 0 || n > (1u << 26) || uint64_t(n) * block_ < size_)
+            return fail(error, "damaged GCZ header");
+        std::vector<uint8_t> t(size_t(n) * 8);
+        if (!seekRead(f_, sizeof h, t.data(), t.size())) return fail(error, "cannot read the GCZ block table");
+        ptr_.resize(n);
+        for (uint32_t i = 0; i < n; i++) ptr_[i] = le64(&t[size_t(i) * 8]);
+        dataOff_ = sizeof h + uint64_t(n) * 12;
+        return true;
+    }
+
+    bool read(uint64_t off, void* dst, uint32_t len) override {
+        if (off + len > size_) return false;
+        auto* out = static_cast<uint8_t*>(dst);
+        while (len) {
+            const uint32_t at = uint32_t(off % block_), take = std::min<uint32_t>(len, block_ - at);
+            const std::vector<uint8_t>* b = block(off / block_);
+            if (!b || at + take > b->size()) return false;
+            memcpy(out, b->data() + at, take);
+            out += take, off += take, len -= take;
+        }
+        return true;
+    }
+    uint64_t size() const override { return size_; }
+    const char* kind() const override { return "GCZ"; }
+
+private:
+    static constexpr uint64_t kStored = 1ull << 63;
+
+    static bool fail(std::string& error, const char* msg) {
+        error = msg;
+        return false;
+    }
+
+    const std::vector<uint8_t>* block(uint64_t bi) {
+        if (auto it = cache_.find(bi); it != cache_.end()) return &it->second;
+        if (bi >= ptr_.size()) return nullptr;
+        const uint64_t from = ptr_[bi] & ~kStored;
+        const uint64_t to = bi + 1 < ptr_.size() ? ptr_[bi + 1] & ~kStored : packedSize_;
+        const uint32_t want = uint32_t(std::min<uint64_t>(block_, size_ - bi * block_));
+        if (to < from || to - from > uint64_t(block_) + 0x10000) return nullptr;
+        std::vector<uint8_t> data(size_t(to - from)), out;
+        if (!seekRead(f_, dataOff_ + from, data.data(), data.size())) return nullptr;
+        if (ptr_[bi] & kStored) {
+            if (data.size() < want) return nullptr;
+            data.resize(want);
+            out.swap(data);
+        } else {
+            out.resize(block_);
+            uLongf got = block_;
+            const int r = uncompress(out.data(), &got, data.data(), uLong(data.size()));
+            if ((r != Z_OK && r != Z_BUF_ERROR) || got < want) return nullptr;
+            out.resize(want);
+        }
+        if (order_.size() * block_ >= (8u << 20)) {  // keep about 8 MiB of decoded blocks
+            cache_.erase(order_.front());
+            order_.pop_front();
+        }
+        order_.push_back(bi);
+        return &(cache_[bi] = std::move(out));
+    }
+
+    FILE* f_ = nullptr;
+    uint64_t packedSize_ = 0, size_ = 0, dataOff_ = 0;
+    uint32_t block_ = 0;
+    std::vector<uint64_t> ptr_;
+    std::unordered_map<uint64_t, std::vector<uint8_t>> cache_;
+    std::list<uint64_t> order_;
+};
+
 }  // namespace
 
 std::unique_ptr<Image> open(const std::string& path, std::string& error) {
@@ -315,6 +407,11 @@ std::unique_ptr<Image> open(const std::string& path, std::string& error) {
         auto r = std::make_unique<Rvz>();
         if (!r->init(f, error)) return nullptr;  // (the Rvz owns and closes f)
         return r;
+    }
+    if (memcmp(magic, "\x01\xC0\x0B\xB1", 4) == 0) {  // (GCZ: 0xB10BC001, little-endian)
+        auto g = std::make_unique<Gcz>();
+        if (!g->init(f, error)) return nullptr;  // (the Gcz owns and closes f)
+        return g;
     }
     return std::make_unique<Iso>(f);
 }
