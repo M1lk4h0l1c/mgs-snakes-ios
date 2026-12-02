@@ -583,17 +583,36 @@ bool discInsert(int number) {
 static std::string findDisc(int number = 0);  // (below, outside the namespace)
 namespace rt {
 
-// Disc 2 for this disc 1: the one the player chose (setting disc2_path, any folder), else the image
-// next to disc 1, else one in the usual folders (findDisc). *note: why the one chosen before is not used.
+// --disc2 <path>: disc 2 for this start (RecompLauncher's Disc 2), before the one chosen before.
+static std::string s_disc2Given;
+
+// Disc 2 for this disc 1: the one given with --disc2, else the one the player chose (setting
+// disc2_path, any folder), else the image next to disc 1, else one in the usual folders (findDisc).
+// *note: why the one given or chosen before is not used.
 std::string discFindSecondFor(const std::string& first, std::string* note) {
+    if (!s_disc2Given.empty()) {
+        const std::string problem = discSecondProblem(s_disc2Given);
+        if (problem.empty()) return s_disc2Given;
+        if (note) *note = "The disc 2 given with --disc2 (" + s_disc2Given + ") cannot be used: " + problem;
+    }
     const std::string& chosen = settings::get().disc2Path;
     if (!chosen.empty()) {
         const std::string problem = discSecondProblem(chosen);
         if (problem.empty()) return chosen;
-        if (note) *note = "The disc 2 chosen before (" + chosen + ") cannot be used now: " + problem;
+        if (note && note->empty()) *note = "The disc 2 chosen before (" + chosen + ") cannot be used now: " + problem;
     }
     if (std::string s = discFindPartner(first, 1); !s.empty()) return s;
     return ::findDisc(1);
+}
+
+// The discs as given on the command line (RecompLauncher passes Disc 1 and Disc 2 as the player
+// picked them): an image is taken as the disc it is, so swapped picks, or disc 2 alone, still work.
+static void sortGivenDiscs(std::string& d1, std::string& d2) {
+    const int n1 = d1.empty() ? -2 : imageDiscNumber(d1), n2 = d2.empty() ? -2 : imageDiscNumber(d2);
+    if ((n1 == 1 && (n2 == 0 || n2 == -2)) || (n2 == 0 && n1 == -2)) {
+        std::swap(d1, d2);
+        logf("disc", "the image given as disc %d is disc %d: taken as that disc", n1 == 1 ? 1 : 2, n1 == 1 ? 2 : 1);
+    }
 }
 
 // At boot: disc 2 (discFindSecondFor), logged.
@@ -1175,6 +1194,75 @@ static std::string androidDisc() {
 }
 #endif
 
+// RecompLauncher's setup step (recomplauncher.json "prepare", --prepare --disc1=<path> [--disc2=<path>]):
+// checks the discs the player picked, remembers them (settings disc_path / disc2_path, for a start
+// without the launcher too) and writes settings.ini, with this device's first-start defaults (a Steam
+// Deck's) if it is new, before the launcher edits it. No window, no session log. stdout: "progress
+// <0..1> <text>" and, for a disc that cannot be used, "wrong-input <disc1|disc2> <reason>". Exit 0
+// ready, 1 a disc cannot be used or the settings cannot be written, 2 no disc given.
+static int prepareForLauncher(std::string d1, std::string d2) {
+    using namespace rt;
+    const auto progress = [](double f, const char* text) {
+        printf("progress %.2f %s\n", f, text);
+        fflush(stdout);
+    };
+    const auto wrong = [](const char* id, const std::string& why) {
+        printf("wrong-input %s %s\n", id, why.c_str());
+        fflush(stdout);
+        logf("setup", "%s: %s", id, why.c_str());
+    };
+    if (d1.empty() && d2.empty()) {
+        fprintf(stderr, "--prepare needs your disc images: --disc1=<disc 1 image> [--disc2=<disc 2 image>]\n");
+        return 2;
+    }
+    progress(0.1, "Checking your discs");
+    const std::string pickedAsFirst = d1;
+    sortGivenDiscs(d1, d2);
+    if (d1.empty()) {  // (disc 2 alone: disc 1 next to it)
+        d1 = discFindPartner(d2, 0);
+        if (d1.empty()) {
+            wrong("disc1", pickedAsFirst.empty() ? "Choose your disc 1 image." : "This is disc 2. Choose disc 1 here (disc 2 goes under Disc 2).");
+            return 1;
+        }
+        logf("setup", "disc 1 found next to disc 2: %s", d1.c_str());
+    }
+    std::string what;
+    if (const std::string problem = discProblem(d1, &what); !problem.empty()) {
+        wrong("disc1", problem);
+        return 1;
+    }
+    logf("setup", "disc 1: %s, %s", d1.c_str(), what.c_str());
+    if (!d2.empty()) {
+        if (const std::string problem = discSecondProblem(d2); !problem.empty()) {
+            wrong("disc2", problem);
+            return 1;
+        }
+        logf("setup", "disc 2: %s", d2.c_str());
+    } else if (const std::string next = discFindPartner(d1, 1); !next.empty()) {
+        logf("setup", "disc 2 not chosen; found next to disc 1: %s", next.c_str());
+    } else {
+        logf("setup", "disc 2 not chosen: the game asks for it near the middle of the story (choose it in RecompLauncher)");
+    }
+    progress(0.6, "Saving your settings");
+    settings::load();  // (none yet: this device's first-start defaults)
+    settings::Settings& s = settings::get();
+    s.discPath = d1;
+    if (!d2.empty()) s.disc2Path = d2;
+    if (!settings::save()) {
+        printf("Cannot write the settings file in %s\n", mods::userDir().c_str());
+        fflush(stdout);
+        return 1;
+    }
+    progress(0.95, "Ready");
+    return 0;
+}
+
+static bool hasArg(int argc, char** argv, const char* name) {
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], name)) return true;
+    return false;
+}
+
 int main(int argc, char** argv) {
     using namespace rt;
 #ifndef _WIN32
@@ -1186,12 +1274,21 @@ int main(int argc, char** argv) {
     // the back button / gesture opens the menu (as F1) instead of closing the app
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 #endif
-    setupLogOutput(argc, argv);
+    // The command line: --disc <path> (or --disc1, --disc=, --disc1=: disc 1 for this start),
+    // --disc2 <path> (disc 2), --play (straight into the game: RecompLauncher's Play,
+    // gx_bridge launcherWanted), --prepare (RecompLauncher's setup step, above), --trace.
+    const bool prepare = hasArg(argc, argv, "--prepare");
     std::string disc;
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--disc") && i + 1 < argc) disc = argv[++i];
-        else if (!strcmp(argv[i], "--trace")) g_trace = true;
+        const char* a = argv[i];
+        if ((!strcmp(a, "--disc") || !strcmp(a, "--disc1")) && i + 1 < argc) disc = argv[++i];
+        else if (!strncmp(a, "--disc=", 7)) disc = a + 7;
+        else if (!strncmp(a, "--disc1=", 8)) disc = a + 8;
+        else if (!strcmp(a, "--disc2") && i + 1 < argc) s_disc2Given = argv[++i];
+        else if (!strncmp(a, "--disc2=", 8)) s_disc2Given = a + 8;
+        else if (!strcmp(a, "--trace")) g_trace = true;
     }
+    if (!prepare) setupLogOutput(argc, argv);  // (the setup step: its lines go to RecompLauncher only)
     if (envFlag("R2_TRACE")) g_trace = true;
 #ifndef _WIN32
     signal(SIGABRT, onAbort);
@@ -1240,6 +1337,7 @@ int main(int argc, char** argv) {
     }
     traceFlagsApply();
     eventsInit();
+    if (prepare) quit(prepareForLauncher(disc, s_disc2Given));
     logSessionHeader(argc, argv);
     rt::sysinfo::logStart();
     settings::load();  // after eventsInit: logging needs the time base
@@ -1264,6 +1362,7 @@ int main(int argc, char** argv) {
     // Twin Snakes (USA, revision 0): the launcher (gfx::init) asks for it before anything boots.
     const bool gfxOn = !envFlag("R2_NO_GFX");
     std::string discNote;  // why the launcher asks
+    sortGivenDiscs(disc, s_disc2Given);
     if (!disc.empty()) {
         if (const std::string problem = discProblem(disc); !problem.empty()) {
             logf("disc", "--disc %s: %s", disc.c_str(), problem.c_str());
@@ -1279,6 +1378,8 @@ int main(int argc, char** argv) {
             discNote = "The disc image chosen before (" + saved + ") cannot be used now: " + problem;
         }
     }
+    if (disc.empty() && !s_disc2Given.empty() && discSecondProblem(s_disc2Given).empty())  // (only disc 2 given: disc 1 next to it)
+        disc = discFindPartner(s_disc2Given, 0);
     if (disc.empty()) disc = findDisc();
     if (disc.empty())  // (only disc 2 chosen before: disc 1 next to it)
         if (const std::string d2 = settings::get().disc2Path; !d2.empty() && discSecondProblem(d2).empty())

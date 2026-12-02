@@ -261,6 +261,12 @@ void load() {
             start = end + 1;
         }
     }
+    // RecompLauncher's Big Picture mode (a TV, a controller): fullscreen for this session, the
+    // player's own window setting kept
+    if (const char* mode = getenv("RECOMPLAUNCHER_MODE"); mode && !strcmp(mode, "bigpicture") && !s_settings.fullscreen) {
+        s_settings.fullscreenSession = true;
+        logf("config", "started from RecompLauncher's Big Picture mode: fullscreen for this session (the setting stays windowed)");
+    }
     logf("config", "settings: %s", summary().c_str());
 }
 
@@ -272,7 +278,7 @@ std::string summary() {
              "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d "
              "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
-             "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_user=%s ra_notifications=%d ra_encore=%d",
+             "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_account=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.fullCpuSpeed, s.hudEdges,
              s.tileMenus, s.gameDither, s.crtGamma, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc, s.controllerPort,
              kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
@@ -281,7 +287,7 @@ std::string summary() {
              s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
              keyboardLayoutName(s.keyboardLayout), lowerWeaponName(s.lowerWeapon), s.mouseSpeed, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, s.diagonalRun, gyroModeName(s.gyroMode),
              s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.touchControls, s.touchSize, s.touchOpacity,
-             s.touchLayout.empty() ? "default" : "arranged", s.stateSlot, s.achievements, s.raUser.empty() ? "-" : s.raUser.c_str(),
+             s.touchLayout.empty() ? "default" : "arranged", s.stateSlot, s.achievements, s.raUser.empty() ? "-" : "set",  // (no account name: players attach the log)
              s.raNotifications, s.raEncore);
     // Dolphin's codes, built in
     char c[256];
@@ -295,14 +301,14 @@ std::string summary() {
            (weapons.empty() ? "-" : weapons) + c + " mods_off=" + (s.modsOff.empty() ? "-" : s.modsOff);
 }
 
-void save() {
+bool save() {
     logf("config", "settings changed: %s", summary().c_str());
-    if (s_path.empty()) return;
+    if (s_path.empty()) return false;
     const Settings& s = s_settings;
     FILE* f = fopen(s_path.c_str(), "w");
     if (!f) {
         logf("config", "cannot write %s", s_path.c_str());
-        return;
+        return false;
     }
     fprintf(f, "# Twin Snakes Recomp settings (also editable in game: F1 or the controller's Back/Select button)\n");
     fprintf(f, "# your Twin Snakes disc 1 image (chosen in the launcher); empty: one next to Twin Snakes Recomp, else it asks\n");
@@ -440,7 +446,7 @@ void save() {
         fprintf(f, "hotkey_%s_pad=%s\n", kHotkeyNames[a], s.hotkeyPad[a].c_str());
         fprintf(f, "hotkey_%s_keys=%s\n", kHotkeyNames[a], s.hotkeyKeys[a].c_str());
     }
-    fclose(f);
+    return fclose(f) == 0;
 }
 
 const char* hotkeyDefault(int action, bool pad) {

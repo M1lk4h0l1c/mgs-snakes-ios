@@ -1,0 +1,652 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Twin Snakes Recomp",
+  "repo": "gminustwo/mgs-snakes",
+  "inputs": [
+    {
+      "id": "disc1",
+      "label": "Disc 1",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia"] }],
+      "check": { "ids": ["GGSEA4"] }
+    },
+    {
+      "id": "disc2",
+      "label": "Disc 2",
+      "role": "disc",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia"] }],
+      "check": { "ids": ["GGSEA4"] }
+    }
+  ],
+  "prepare": {
+    "program": ["mgs_snakes.exe", "Twin Snakes Recomp.app", "TwinSnakesRecomp.AppImage"],
+    "args": ["--prepare", "--disc1={input:disc1}", "--disc2={input:disc2}"],
+    "label": "Checking your Twin Snakes discs (USA, revision 0)"
+  },
+  "start": {
+    "program": ["mgs_snakes.exe", "Twin Snakes Recomp.app", "TwinSnakesRecomp.AppImage"],
+    "args": ["--play", "--disc1={input:disc1}", "--disc2={input:disc2}"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        { "path": "{install}/user/settings.ini", "if": "{install}/user" },
+        { "path": "{config}/Twin Snakes Recomp/settings.ini", "if": "{install}/mgs_snakes.exe" },
+        { "path": "{home}/Library/Application Support/Twin Snakes Recomp/settings.ini", "if": "{install}/Twin Snakes Recomp.app" },
+        { "path": "{local}/Twin Snakes Recomp/settings.ini" }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "start_disc", "label": "Disc at start", "group": "Game",
+      "help": "The disc the game starts from. A save made on the other disc still loads: the game asks for that disc and it goes in by itself.",
+      "choices": [
+        { "label": "Disc 1", "set": { "start_disc": "1" } },
+        { "label": "Disc 2", "set": { "start_disc": "2" } }
+      ],
+      "defaults": { "start_disc": "1" }
+    },
+    {
+      "id": "skip_logos", "label": "Skip intro logos", "group": "Game",
+      "help": "The game starts on the title screen: the logos and the intro movie are skipped. Start skips cutscenes in the game itself.",
+      "choices": [
+        { "label": "Off", "set": { "skip_logos": "0" } },
+        { "label": "On", "set": { "skip_logos": "1" } }
+      ],
+      "defaults": { "skip_logos": "0" }
+    },
+    {
+      "id": "fast_disc", "label": "Fast loading", "group": "Game",
+      "help": "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner. Cutscenes, music and voices still stream at the drive's speed.",
+      "choices": [
+        { "label": "Off", "set": { "fast_disc": "0" } },
+        { "label": "On", "set": { "fast_disc": "1" } }
+      ],
+      "defaults": { "fast_disc": "1" }
+    },
+    {
+      "id": "crawl_shade", "label": "Vent silhouette", "group": "Game",
+      "help": "The dark ring around the first-person view when Snake crawls into a vent or under a wall. Off: the view stays clear.",
+      "choices": [
+        { "label": "Off", "set": { "crawl_shade": "0" } },
+        { "label": "On", "set": { "crawl_shade": "1" } }
+      ],
+      "defaults": { "crawl_shade": "1" }
+    },
+    {
+      "id": "no_letterbox", "label": "Remove letterbox", "group": "Game",
+      "help": "Cutscenes and the game's event cameras fill the screen, without the black bars above and below.",
+      "choices": [
+        { "label": "Off", "set": { "no_letterbox": "0" } },
+        { "label": "On", "set": { "no_letterbox": "1" } }
+      ],
+      "defaults": { "no_letterbox": "0" }
+    },
+    {
+      "id": "mantis_card", "label": "Card Mantis reads", "group": "Game",
+      "help": "The games Psycho Mantis finds saves of on your memory card, or no memory card at all. As on the card: what the port's memory card holds.",
+      "choices": [
+        { "label": "As on the card", "set": { "mantis_card": "card" } },
+        { "label": "Smash Bros. Melee", "set": { "mantis_card": "melee" } },
+        { "label": "Mario Sunshine", "set": { "mantis_card": "sunshine" } },
+        { "label": "The Wind Waker", "set": { "mantis_card": "windwaker" } },
+        { "label": "Eternal Darkness", "set": { "mantis_card": "eternaldarkness" } },
+        { "label": "All four", "set": { "mantis_card": "all" } },
+        { "label": "No memory card", "set": { "mantis_card": "none" } }
+      ],
+      "defaults": { "mantis_card": "card" }
+    },
+    {
+      "id": "mantis_saves", "label": "Saves Mantis counts", "group": "Game",
+      "help": "Psycho Mantis also says how often you save. As played: the game's own count. The end-of-game rank keeps its count.",
+      "choices": [
+        { "label": "As played", "set": { "mantis_saves": "game" } },
+        { "label": "Few (8 or fewer)", "set": { "mantis_saves": "few" } },
+        { "label": "Many (more than 8)", "set": { "mantis_saves": "many" } }
+      ],
+      "defaults": { "mantis_saves": "game" }
+    },
+    {
+      "id": "discord_presence", "label": "Discord Rich Presence", "group": "Game",
+      "help": "Your Discord profile shows the area Snake is in, through the Discord app on this computer.",
+      "choices": [
+        { "label": "Off", "set": { "discord_presence": "0" } },
+        { "label": "On", "set": { "discord_presence": "1" } }
+      ],
+      "defaults": { "discord_presence": "1" }
+    },
+    {
+      "id": "fullscreen", "label": "Fullscreen", "group": "Display",
+      "help": "F11 or Alt+Enter also switches in the game. Big Picture starts fullscreen either way.",
+      "choices": [
+        { "label": "Off", "set": { "fullscreen": "0" } },
+        { "label": "On", "set": { "fullscreen": "1" } }
+      ],
+      "defaults": { "fullscreen": "0" }
+    },
+    {
+      "id": "resolution", "label": "Internal resolution", "group": "Display",
+      "help": "What the game renders at. Window size follows the window; 4K renders 2160 lines whatever the window size.",
+      "choices": [
+        { "label": "Window size", "set": { "resolution": "0" } },
+        { "label": "480p (native)", "set": { "resolution": "1" } },
+        { "label": "960p (2x)", "set": { "resolution": "2" } },
+        { "label": "1440p (3x)", "set": { "resolution": "3" } },
+        { "label": "2160p (4K)", "set": { "resolution": "4" } }
+      ],
+      "defaults": { "resolution": "0" }
+    },
+    {
+      "id": "msaa", "label": "Anti-aliasing", "group": "Display",
+      "help": "Smooths the edges of 3D objects (4x MSAA).",
+      "choices": [
+        { "label": "Off", "set": { "msaa": "1" } },
+        { "label": "4x MSAA", "set": { "msaa": "4" } }
+      ],
+      "defaults": { "msaa": "1" }
+    },
+    {
+      "id": "anisotropy", "label": "Anisotropic filtering", "group": "Display",
+      "help": "Keeps textures sharp at steep angles. Off: only where the game asks for it.",
+      "choices": [
+        { "label": "Off", "set": { "anisotropy": "1" } },
+        { "label": "2x", "set": { "anisotropy": "2" } },
+        { "label": "4x", "set": { "anisotropy": "4" } },
+        { "label": "8x", "set": { "anisotropy": "8" } },
+        { "label": "16x", "set": { "anisotropy": "16" } }
+      ],
+      "defaults": { "anisotropy": "1" }
+    },
+    {
+      "id": "aspect", "label": "Aspect ratio", "group": "Display",
+      "help": "Widescreen widens the 3D view (not stretched) and moves the HUD to the screen's edges. At most 48:9 (three screens side by side).",
+      "choices": [
+        { "label": "4:3 (original)", "set": { "aspect": "0" } },
+        { "label": "16:9", "set": { "aspect": "1" } },
+        { "label": "16:10", "set": { "aspect": "2" } },
+        { "label": "21:9", "set": { "aspect": "3" } },
+        { "label": "32:9", "set": { "aspect": "4" } },
+        { "label": "48:9 (three screens)", "set": { "aspect": "6" } },
+        { "label": "Match window", "set": { "aspect": "5" } }
+      ],
+      "defaults": { "aspect": "0" }
+    },
+    {
+      "id": "hud_edges", "label": "HUD at screen edges", "group": "Display",
+      "help": "Widescreen: the radar and the other HUD pieces sit at the edges of the screen.",
+      "choices": [
+        { "label": "Off", "set": { "hud_edges": "0" } },
+        { "label": "On", "set": { "hud_edges": "1" } }
+      ],
+      "defaults": { "hud_edges": "1" }
+    },
+    {
+      "id": "tile_menus", "label": "Fill menu backgrounds", "group": "Display",
+      "help": "Widescreen: the menus' panel backgrounds repeat into the sides of the screen.",
+      "choices": [
+        { "label": "Off", "set": { "tile_menus": "0" } },
+        { "label": "On", "set": { "tile_menus": "1" } }
+      ],
+      "defaults": { "tile_menus": "1" }
+    },
+    {
+      "id": "crt_gamma", "label": "CRT gamma correction", "group": "Display",
+      "help": "Percent. Gamma and colors closer to how the game looked on a CRT TV (the filter MGSHDFix uses for the Master Collection). 100 is that filter, 0 is off, more is stronger.",
+      "slider": { "key": "crt_gamma", "min": 0, "max": 200, "step": 5, "format": "%d" },
+      "defaults": { "crt_gamma": "100" }
+    },
+    {
+      "id": "game_dither", "label": "Dither pattern", "group": "Display",
+      "help": "The game's dither pattern, made for 640x480: at higher resolutions it shows as a grid over smooth gradients.",
+      "choices": [
+        { "label": "Off", "set": { "game_dither": "0" } },
+        { "label": "On", "set": { "game_dither": "1" } }
+      ],
+      "defaults": { "game_dither": "0" }
+    },
+    {
+      "id": "show_fps", "label": "Show frame rate", "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "show_fps": "0" } },
+        { "label": "On", "set": { "show_fps": "1" } }
+      ],
+      "defaults": { "show_fps": "0" }
+    },
+    {
+      "id": "precompile_shaders", "label": "Prepare shaders at start", "group": "Display",
+      "help": "Before the game starts, compiles every shader it has used on this computer. Off: it starts at once and objects may pop in while their shaders compile.",
+      "choices": [
+        { "label": "Off", "set": { "precompile_shaders": "0" } },
+        { "label": "On", "set": { "precompile_shaders": "1" } }
+      ],
+      "defaults": { "precompile_shaders": "1" }
+    },
+    {
+      "id": "ubershaders", "label": "Ubershaders", "group": "Display",
+      "help": "A shader seen for the first time is drawn with a generic one while it compiles: no pop-in, but more GPU work.",
+      "choices": [
+        { "label": "Off", "set": { "ubershaders": "0" } },
+        { "label": "On", "set": { "ubershaders": "1" } }
+      ],
+      "defaults": { "ubershaders": "1" }
+    },
+    {
+      "id": "full_cpu_speed", "label": "Full CPU speed (SteamOS)", "group": "Display",
+      "help": "SteamOS only: the CPU at full speed while the game runs (a Steam Deck otherwise runs busy places at 30 fps), as it was when the game quits.",
+      "choices": [
+        { "label": "Off", "set": { "full_cpu_speed": "0" } },
+        { "label": "On", "set": { "full_cpu_speed": "1" } }
+      ],
+      "defaults": { "full_cpu_speed": "1" }
+    },
+    {
+      "id": "volume", "label": "Master volume", "group": "Audio",
+      "help": "Percent. Music, effects and speech have their own levels in the game's pause menu.",
+      "slider": { "key": "volume", "min": 0, "max": 100, "step": 5, "format": "%d" },
+      "defaults": { "volume": "100" }
+    },
+    {
+      "id": "speakers", "label": "Speakers", "group": "Audio",
+      "help": "Stereo plays the game's Pro Logic II surround matrix-encoded; 5.1 and 7.1 play it on speakers of their own (the game's sound setting must be STEREO).",
+      "choices": [
+        { "label": "Automatic", "set": { "speakers": "auto" } },
+        { "label": "Stereo", "set": { "speakers": "stereo" } },
+        { "label": "5.1 surround", "set": { "speakers": "5.1" } },
+        { "label": "7.1 surround", "set": { "speakers": "7.1" } }
+      ],
+      "defaults": { "speakers": "auto" }
+    },
+    {
+      "id": "background_audio", "label": "Sound in background", "group": "Audio",
+      "help": "Keep playing sound while another window has the focus.",
+      "choices": [
+        { "label": "Off", "set": { "background_audio": "0" } },
+        { "label": "On", "set": { "background_audio": "1" } }
+      ],
+      "defaults": { "background_audio": "1" }
+    },
+    {
+      "id": "button_layout", "label": "Controller layout", "group": "Controls",
+      "help": "MGS2: as in Metal Gear Solid 2 (Master Collection): A crouches, B punches, X uses the weapon, Y is the action button, RB first person, LT / RT items / weapons, Menu pauses, View opens the codec. GameCube: the GameCube buttons as bound in the game's menu.",
+      "choices": [
+        { "label": "MGS2", "set": { "button_layout": "mgs2" } },
+        { "label": "GameCube", "set": { "button_layout": "gamecube" } }
+      ],
+      "defaults": { "button_layout": "mgs2" }
+    },
+    {
+      "id": "lower_weapon", "label": "Lower weapon", "group": "Controls",
+      "help": "A click of the stick while holding the weapon puts it down without firing, as L3 does in the Master Collection.",
+      "choices": [
+        { "label": "Off", "set": { "lower_weapon": "off" } },
+        { "label": "L3", "set": { "lower_weapon": "l3" } },
+        { "label": "R3", "set": { "lower_weapon": "r3" } },
+        { "label": "L3 or R3", "set": { "lower_weapon": "both" } }
+      ],
+      "defaults": { "lower_weapon": "l3" }
+    },
+    {
+      "id": "keyboard_layout", "label": "Keyboard layout", "group": "Controls",
+      "help": "The keyboard and mouse as in Metal Gear Solid 2 (Master Collection): layout B with the mouse (left click weapon, wheel click or C first person), or layout A on the keyboard alone. GameCube keys: as bound in the game's menu.",
+      "choices": [
+        { "label": "Layout B (keys + mouse)", "set": { "keyboard_layout": "mc_b" } },
+        { "label": "Layout A (keyboard)", "set": { "keyboard_layout": "mc_a" } },
+        { "label": "GameCube keys", "set": { "keyboard_layout": "gamecube" } }
+      ],
+      "defaults": { "keyboard_layout": "mc_b" }
+    },
+    {
+      "id": "mouse_speed", "label": "Mouse look speed", "group": "Controls",
+      "help": "Percent. How far the view turns for a move of the mouse in first-person view.",
+      "slider": { "key": "mouse_speed", "min": 25, "max": 400, "step": 5, "format": "%d" },
+      "defaults": { "mouse_speed": "100" }
+    },
+    {
+      "id": "button_prompts", "label": "Button prompts", "group": "Controls",
+      "help": "The buttons the game's prompts show. Automatic: PlayStation symbols with a PlayStation controller, Xbox buttons otherwise.",
+      "choices": [
+        { "label": "Automatic", "set": { "button_prompts": "auto" } },
+        { "label": "Xbox", "set": { "button_prompts": "xbox" } },
+        { "label": "PlayStation", "set": { "button_prompts": "playstation" } },
+        { "label": "GameCube", "set": { "button_prompts": "gamecube" } }
+      ],
+      "defaults": { "button_prompts": "auto" }
+    },
+    {
+      "id": "stick_sensitivity", "label": "Control stick sensitivity", "group": "Controls",
+      "help": "Percent. Below 100 finer aiming (full deflection is never reached), above it full deflection comes sooner.",
+      "slider": { "key": "stick_sensitivity", "min": 25, "max": 200, "step": 5, "format": "%d" },
+      "defaults": { "stick_sensitivity": "100" }
+    },
+    {
+      "id": "stick_curve", "label": "Control stick response", "group": "Controls",
+      "help": "How fast the view turns for how far the stick goes in first person. GameCube: as the game reads it. Linear: in proportion over the whole stick. Smooth: gentle near the center.",
+      "choices": [
+        { "label": "GameCube", "set": { "stick_curve": "gamecube" } },
+        { "label": "Linear", "set": { "stick_curve": "linear" } },
+        { "label": "Smooth", "set": { "stick_curve": "smooth" } }
+      ],
+      "defaults": { "stick_curve": "gamecube" }
+    },
+    {
+      "id": "stick_deadzone", "label": "Control stick deadzone", "group": "Controls",
+      "help": "Percent of the stick's travel before anything happens. Raise it if Snake drifts with the stick let go.",
+      "slider": { "key": "stick_deadzone", "min": 0, "max": 50, "step": 1, "format": "%d" },
+      "defaults": { "stick_deadzone": "15" }
+    },
+    {
+      "id": "diagonal_run", "label": "Run on diagonals", "group": "Controls",
+      "help": "On: a full push of the stick runs in every direction. Off: as on the GameCube, where a full push to a diagonal walks.",
+      "choices": [
+        { "label": "Off", "set": { "diagonal_run": "0" } },
+        { "label": "On", "set": { "diagonal_run": "1" } }
+      ],
+      "defaults": { "diagonal_run": "1" }
+    },
+    {
+      "id": "invert_y", "label": "Invert Y axis", "group": "Controls",
+      "help": "First-person view: stick (and mouse) up looks down, down looks up.",
+      "choices": [
+        { "label": "Off", "set": { "invert_y": "0" } },
+        { "label": "On", "set": { "invert_y": "1" } }
+      ],
+      "defaults": { "invert_y": "0" }
+    },
+    {
+      "id": "cstick_sensitivity", "label": "C-stick sensitivity", "group": "Controls",
+      "help": "Percent. The C-stick is your right stick.",
+      "slider": { "key": "cstick_sensitivity", "min": 25, "max": 200, "step": 5, "format": "%d" },
+      "defaults": { "cstick_sensitivity": "100" }
+    },
+    {
+      "id": "cstick_deadzone", "label": "C-stick deadzone", "group": "Controls",
+      "help": "Percent of the stick's travel before anything happens.",
+      "slider": { "key": "cstick_deadzone", "min": 0, "max": 50, "step": 1, "format": "%d" },
+      "defaults": { "cstick_deadzone": "15" }
+    },
+    {
+      "id": "gyro", "label": "Gyro aiming", "group": "Controls",
+      "help": "Turn and tilt the controller to aim in first-person view (a Steam Deck, DualSense, DualShock 4 or Switch Pro Controller). The button is chosen in the game's menu.",
+      "choices": [
+        { "label": "Off", "set": { "gyro": "0" } },
+        { "label": "Always on", "set": { "gyro": "1" } },
+        { "label": "While held", "set": { "gyro": "2" } },
+        { "label": "Button toggles", "set": { "gyro": "3" } },
+        { "label": "Off while held", "set": { "gyro": "4" } }
+      ],
+      "defaults": { "gyro": "0" }
+    },
+    {
+      "id": "gyro_speed_x", "label": "Gyro turning", "group": "Controls",
+      "help": "Percent: 100 turns the view as far as the controller.",
+      "slider": { "key": "gyro_speed_x", "min": 10, "max": 400, "step": 5, "format": "%d" },
+      "defaults": { "gyro_speed_x": "100" }
+    },
+    {
+      "id": "gyro_speed_y", "label": "Gyro pitch", "group": "Controls",
+      "help": "Percent: 100 tilts the view as far as the controller.",
+      "slider": { "key": "gyro_speed_y", "min": 10, "max": 400, "step": 5, "format": "%d" },
+      "defaults": { "gyro_speed_y": "100" }
+    },
+    {
+      "id": "gyro_invert_y", "label": "Invert gyro pitch", "group": "Controls",
+      "choices": [
+        { "label": "Off", "set": { "gyro_invert_y": "0" } },
+        { "label": "On", "set": { "gyro_invert_y": "1" } }
+      ],
+      "defaults": { "gyro_invert_y": "0" }
+    },
+    {
+      "id": "invincible", "label": "Infinite health", "group": "Cheats",
+      "help": "Snake's life is filled again right after every hit. A fall or a scripted death still ends the game.",
+      "choices": [
+        { "label": "Off", "set": { "invincible": "0" } },
+        { "label": "On", "set": { "invincible": "1" } }
+      ],
+      "defaults": { "invincible": "0" }
+    },
+    {
+      "id": "pass_torture", "label": "Pass the torture", "group": "Cheats",
+      "help": "Ocelot's torture: Snake's life stays full, so he holds out without a button pressed. It keeps his life full in every scene and fight while on.",
+      "choices": [
+        { "label": "Off", "set": { "pass_torture": "0" } },
+        { "label": "On", "set": { "pass_torture": "1" } }
+      ],
+      "defaults": { "pass_torture": "0" }
+    },
+    {
+      "id": "infinite_ammo", "label": "Infinite ammo", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "infinite_ammo": "0" } },
+        { "label": "On", "set": { "infinite_ammo": "1" } }
+      ],
+      "defaults": { "infinite_ammo": "0" }
+    },
+    {
+      "id": "infinite_o2", "label": "Infinite O2", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "infinite_o2": "0" } },
+        { "label": "On", "set": { "infinite_o2": "1" } }
+      ],
+      "defaults": { "infinite_o2": "0" }
+    },
+    {
+      "id": "infinite_grip", "label": "Infinite grip", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "infinite_grip": "0" } },
+        { "label": "On", "set": { "infinite_grip": "1" } }
+      ],
+      "defaults": { "infinite_grip": "0" }
+    },
+    {
+      "id": "no_reload", "label": "No reload", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "no_reload": "0" } },
+        { "label": "On", "set": { "no_reload": "1" } }
+      ],
+      "defaults": { "no_reload": "0" }
+    },
+    {
+      "id": "max_grip", "label": "Max grip level", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "max_grip": "0" } },
+        { "label": "On", "set": { "max_grip": "1" } }
+      ],
+      "defaults": { "max_grip": "0" }
+    },
+    {
+      "id": "radar_alert", "label": "Radar in alert mode", "group": "Cheats",
+      "help": "The radar keeps showing the map during an alert, evasion and caution. The alert itself runs as usual.",
+      "choices": [
+        { "label": "Off", "set": { "radar_alert": "0" } },
+        { "label": "On", "set": { "radar_alert": "1" } }
+      ],
+      "defaults": { "radar_alert": "0" }
+    },
+    {
+      "id": "stealth_suit", "label": "Stealth suit", "group": "Cheats",
+      "help": "Snake gets the stealth suit. Turning this off leaves it with him (and in a save made meanwhile).",
+      "choices": [
+        { "label": "Off", "set": { "stealth_suit": "0" } },
+        { "label": "On", "set": { "stealth_suit": "1" } }
+      ],
+      "defaults": { "stealth_suit": "0" }
+    },
+    {
+      "id": "bandana", "label": "Bandana", "group": "Cheats",
+      "help": "Snake gets the bandana. Turning this off leaves it with him (and in a save made meanwhile).",
+      "choices": [
+        { "label": "Off", "set": { "bandana": "0" } },
+        { "label": "On", "set": { "bandana": "1" } }
+      ],
+      "defaults": { "bandana": "0" }
+    },
+    {
+      "id": "pal_key", "label": "PAL key", "group": "Cheats",
+      "choices": [
+        { "label": "As the game has it", "set": { "pal_key": "game" } },
+        { "label": "None", "set": { "pal_key": "none" } },
+        { "label": "Warm (yellow)", "set": { "pal_key": "warm" } },
+        { "label": "Cold (blue)", "set": { "pal_key": "cold" } },
+        { "label": "Hot (red)", "set": { "pal_key": "hot" } }
+      ],
+      "defaults": { "pal_key": "game" }
+    },
+    {
+      "id": "rank_low_time", "label": "Rank: low total game time", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "rank_low_time": "0" } },
+        { "label": "On", "set": { "rank_low_time": "1" } }
+      ],
+      "defaults": { "rank_low_time": "0" }
+    },
+    {
+      "id": "rank_no_saves", "label": "Rank: saved 0 times", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "rank_no_saves": "0" } },
+        { "label": "On", "set": { "rank_no_saves": "1" } }
+      ],
+      "defaults": { "rank_no_saves": "0" }
+    },
+    {
+      "id": "rank_no_continues", "label": "Rank: continued 0 times", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "rank_no_continues": "0" } },
+        { "label": "On", "set": { "rank_no_continues": "1" } }
+      ],
+      "defaults": { "rank_no_continues": "0" }
+    },
+    {
+      "id": "rank_999_kills", "label": "Rank: 999 kills", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "rank_999_kills": "0" } },
+        { "label": "On", "set": { "rank_999_kills": "1" } }
+      ],
+      "defaults": { "rank_999_kills": "0" }
+    },
+    {
+      "id": "rank_no_rations", "label": "Rank: 0 rations used", "group": "Cheats",
+      "choices": [
+        { "label": "Off", "set": { "rank_no_rations": "0" } },
+        { "label": "On", "set": { "rank_no_rations": "1" } }
+      ],
+      "defaults": { "rank_no_rations": "0" }
+    },
+    {
+      "id": "achievements", "label": "RetroAchievements", "group": "Achievements",
+      "help": "Softcore achievements from retroachievements.org. Sign in once in the game's menu (F1, ACHIEVEMENTS: through your browser).",
+      "choices": [
+        { "label": "Off", "set": { "achievements": "0" } },
+        { "label": "On", "set": { "achievements": "1" } }
+      ],
+      "defaults": { "achievements": "0" }
+    },
+    {
+      "id": "ra_notifications", "label": "Achievement notifications", "group": "Achievements",
+      "choices": [
+        { "label": "Off", "set": { "ra_notifications": "0" } },
+        { "label": "On", "set": { "ra_notifications": "1" } }
+      ],
+      "defaults": { "ra_notifications": "1" }
+    },
+    {
+      "id": "ra_encore", "label": "Encore mode", "group": "Achievements",
+      "help": "Achievements you already have can trigger (and pop up) again.",
+      "choices": [
+        { "label": "Off", "set": { "ra_encore": "0" } },
+        { "label": "On", "set": { "ra_encore": "1" } }
+      ],
+      "defaults": { "ra_encore": "0" }
+    },
+    {
+      "id": "custom_textures", "label": "Custom textures", "group": "Mods",
+      "help": "Texture packs in Dolphin's format, in the Texture packs folder (its GGSEA4 folder goes there).",
+      "choices": [
+        { "label": "Off", "set": { "custom_textures": "0" } },
+        { "label": "On", "set": { "custom_textures": "1" } }
+      ],
+      "defaults": { "custom_textures": "1" }
+    },
+    {
+      "id": "prefetch_textures", "label": "Prefetch textures", "group": "Mods",
+      "help": "Loads the texture packs into memory before the game starts (up to half the RAM, as Dolphin).",
+      "choices": [
+        { "label": "Off", "set": { "prefetch_textures": "0" } },
+        { "label": "On", "set": { "prefetch_textures": "1" } }
+      ],
+      "defaults": { "prefetch_textures": "0" }
+    },
+    {
+      "id": "check_updates", "label": "Check for updates", "group": "Updates",
+      "help": "Only when Twin Snakes Recomp is started without RecompLauncher, which installs new versions itself.",
+      "choices": [
+        { "label": "Off", "set": { "check_updates": "0" } },
+        { "label": "On", "set": { "check_updates": "1" } }
+      ],
+      "defaults": { "check_updates": "1" }
+    }
+  ],
+  "groups": [
+    { "id": "Cheats", "advanced": true }
+  ],
+  "saves": [
+    "{install}/user/saves",
+    "{config}/Twin Snakes Recomp/saves",
+    "{home}/Library/Application Support/Twin Snakes Recomp/saves",
+    "{local}/Twin Snakes Recomp/saves"
+  ],
+  "folders": {
+    "saves": [
+      { "path": "{install}/user/saves", "if": "{install}/user" },
+      { "path": "{config}/Twin Snakes Recomp/saves", "if": "{install}/mgs_snakes.exe" },
+      { "path": "{home}/Library/Application Support/Twin Snakes Recomp/saves", "if": "{install}/Twin Snakes Recomp.app" },
+      { "path": "{local}/Twin Snakes Recomp/saves" }
+    ],
+    "logs": [
+      { "path": "{install}/user/logs", "if": "{install}/user" },
+      { "path": "{config}/Twin Snakes Recomp/logs", "if": "{install}/mgs_snakes.exe" },
+      { "path": "{home}/Library/Application Support/Twin Snakes Recomp/logs", "if": "{install}/Twin Snakes Recomp.app" },
+      { "path": "{local}/Twin Snakes Recomp/logs" }
+    ],
+    "user": [
+      { "path": "{install}/user", "if": "{install}/user" },
+      { "path": "{config}/Twin Snakes Recomp", "if": "{install}/mgs_snakes.exe" },
+      { "path": "{home}/Library/Application Support/Twin Snakes Recomp", "if": "{install}/Twin Snakes Recomp.app" },
+      { "path": "{local}/Twin Snakes Recomp" }
+    ],
+    "textures": [
+      { "path": "{install}/user/textures", "if": "{install}/user" },
+      { "path": "{config}/Twin Snakes Recomp/textures", "if": "{install}/mgs_snakes.exe" },
+      { "path": "{home}/Library/Application Support/Twin Snakes Recomp/textures", "if": "{install}/Twin Snakes Recomp.app" },
+      { "path": "{local}/Twin Snakes Recomp/textures" }
+    ],
+    "mods": [
+      { "path": "{install}/user/mods", "if": "{install}/user" },
+      { "path": "{config}/Twin Snakes Recomp/mods", "if": "{install}/mgs_snakes.exe" },
+      { "path": "{home}/Library/Application Support/Twin Snakes Recomp/mods", "if": "{install}/Twin Snakes Recomp.app" },
+      { "path": "{local}/Twin Snakes Recomp/mods" }
+    ]
+  },
+  "actions": [
+    { "id": "saves", "label": "Memory card", "help": "The game's saves (GGSEA4_A.raw). Dolphin and Nintendont .raw cards work here too.", "open": "saves" },
+    { "id": "logs", "label": "Log folder", "help": "A log for every session, the newest 10 kept: attach the one where the problem happened to a report on GitHub Issues.", "open": "logs" },
+    { "id": "user", "label": "Settings and save states", "help": "settings.ini, the controls, save states, the shader cache and codes.ini.", "open": "user" },
+    { "id": "textures", "label": "Texture packs", "help": "Dolphin texture packs for this game: their GGSEA4 folder goes here.", "open": "textures" },
+    { "id": "mods", "label": "Mods", "help": "File mods: a folder per mod with its files laid out like the disc's.", "open": "mods" }
+  ],
+  "exit_codes": {
+    "1": "Twin Snakes Recomp stopped with an error. The newest session log (Log folder) says why.",
+    "3": "Twin Snakes Recomp crashed (or this processor lacks AVX2, which it says in a message). The newest session log (Log folder) says where.",
+    "4": "Twin Snakes Recomp crashed. The newest session log (Log folder) says where."
+  },
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.38" },
+    "macos": { "version": "13" }
+  }
+}

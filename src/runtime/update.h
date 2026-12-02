@@ -17,6 +17,9 @@ const char* version();  // this build's ("1.2"; the repository's VERSION file)
 // check starts on a worker thread when the setting allows it.
 void init();
 void check();  // ask GitHub again (the menu)
+// Started from RecompLauncher (RECOMPLAUNCHER set): it installs new releases itself (and runs the
+// setup step again), so Twin Snakes Recomp neither asks GitHub nor replaces its files under it.
+bool launcherManaged();
 
 enum class Phase { Idle, Checking, Current, Available, Downloading, Installing, Ready, Failed, Updated };
 struct Status {

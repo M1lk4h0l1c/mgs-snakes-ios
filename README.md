@@ -72,6 +72,20 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   at 30 (see Building (Linux)).
 - **Session logs.** Every start writes one, for bug reports (see Reporting a problem).
 
+**RecompLauncher.** The Windows zip, the Linux AppImages and the macOS zip carry a
+`recomplauncher.json`, so [RecompLauncher](https://recomplauncher.com) can set Twin Snakes Recomp
+up: it asks for your disc 1 and disc 2 images (disc 2 is optional there: one next to disc 1 is
+found by itself), checks them, and Play goes straight into the game. Its page for the game has
+the port's settings (cheats under Show Advanced Options), backs up the memory card and opens the
+log, mods and texture pack folders. Big Picture starts the game fullscreen. Started from it, the
+game leaves updates to RecompLauncher. Settings, saves and logs are the same files as without
+it. For the launcher, or by hand:
+
+```text
+mgs_snakes --prepare --disc1=<disc 1 image> [--disc2=<disc 2 image>]   # check the discs and remember them
+mgs_snakes --play [--disc1=<disc 1 image>] [--disc2=<disc 2 image>]    # straight into the game
+```
+
 Known limits:
 
 - The game runs at 60 fps. Higher frame rates are not supported yet: the game's logic is tied to
@@ -168,6 +182,7 @@ report one problem per issue. What to have at hand:
   - Steam Deck / Linux: `~/.local/share/Twin Snakes Recomp/logs`
   - macOS: `~/Library/Application Support/Twin Snakes Recomp/logs`
   - Android: `Android/data/io.github.gminustwo.mgssnakes/files/logs` (over USB from a PC)
+  - Started from RecompLauncher: the **Log folder** button on the game's page there
 
   It lists your settings, the frame rate every 30 seconds, and what the game was doing in a
   freeze or a crash. It also shows folder paths, which can include your user name: edit those

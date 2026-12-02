@@ -60,6 +60,7 @@ body:
         - **Steam Deck / Linux**: `~/.local/share/Twin Snakes Recomp/logs`
         - **macOS**: `~/Library/Application Support/Twin Snakes Recomp/logs`
         - **Android**: `Android/data/io.github.gminustwo.mgssnakes/files/logs` (over USB from a PC)
+        - **Started from RecompLauncher**: the game's page there has a **Log folder** button
 
         It lists your settings, the frame rate every 30 seconds, and what the game was doing in a freeze or a crash. It also shows folder paths, which can include your user name: edit those out if you like.
       placeholder: "Drop mgs_snakes_<date>_<time>.log here"
@@ -70,7 +71,7 @@ body:
     id: setup
     attributes:
       label: Your setup
-      description: Your controller (and whether you start Twin Snakes Recomp through Steam), your display and the aspect ratio you play at, a texture pack if you use one, your PC's CPU and graphics card.
+      description: Your controller (and whether you start Twin Snakes Recomp through Steam or RecompLauncher), your display and the aspect ratio you play at, a texture pack if you use one, your PC's CPU and graphics card.
       placeholder: "DualSense over Bluetooth, started from Steam; 3440x1440, 21:9, 120 fps; HD texture pack; Ryzen 7 5800X, RTX 3070"
 
   - type: textarea
