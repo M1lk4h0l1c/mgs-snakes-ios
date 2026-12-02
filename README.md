@@ -12,7 +12,8 @@ A static recompilation of **Metal Gear Solid: The Twin Snakes** (GameCube) for P
 The game's own PowerPC code (`main.dol` and the game module `mgso.rel` it links at start) is
 translated to C++ ahead of time and runs on a native runtime that stands in for the console's
 hardware. **No game data is included**: you need your own disc images of the USA release
-(`GGSEA4`, revision 0, discs 1 and 2), for the downloads as for your own build.
+(`GGSEA4`, revision 0, discs 1 and 2; RVZ, ISO/GCM, WIA or GCZ), for the downloads as for your
+own build.
 
 **Downloads**: Windows (zip), Linux / Steam Deck (AppImage), macOS (Apple Silicon, zip) and
 Android (APK, experimental) builds are on the [Releases](../../releases) page. They contain the
@@ -74,16 +75,20 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
 
 **RecompLauncher.** The Windows zip, the Linux AppImages and the macOS zip carry a
 `recomplauncher.json`, so [RecompLauncher](https://recomplauncher.com) can set Twin Snakes Recomp
-up: it asks for your disc 1 and disc 2 images (disc 2 is optional there: one next to disc 1 is
-found by itself), checks them, and Play goes straight into the game. Its page for the game has
-the port's settings (cheats under Show Advanced Options), backs up the memory card and opens the
-log, mods and texture pack folders. Big Picture starts the game fullscreen. Started from it, the
-game leaves updates to RecompLauncher. Settings, saves and logs are the same files as without
-it. For the launcher, or by hand:
+up: it asks for your disc 1 and disc 2 images, checks them (a disc of another region or revision,
+or the discs the wrong way round, is named as such), and Play goes straight into the game. Its
+page for the game has the port's settings (cheats under Show Advanced Options), backs up the
+memory card and opens the log, mods and texture pack folders. Big Picture starts the game
+fullscreen. Started from it, the game keeps everything of yours (settings, the memory card, save
+states, logs, texture packs, mods) in the game's `recompdata` folder, which RecompLauncher moves
+and keeps through updates, and leaves updates to it. A copy started without RecompLauncher uses
+its own folder (`user`, or the ones under Reporting a problem): copy the memory card
+(`saves/GGSEA4_A.raw`) over to bring your saves along. For the launcher, or by hand:
 
 ```text
-mgs_snakes --prepare --disc1=<disc 1 image> [--disc2=<disc 2 image>]   # check the discs and remember them
-mgs_snakes --play [--disc1=<disc 1 image>] [--disc2=<disc 2 image>]    # straight into the game
+mgs_snakes --prepare --disc1=<disc 1 image> --disc2=<disc 2 image>   # check the discs and remember them
+mgs_snakes --play [--disc1=<disc 1 image>] [--disc2=<disc 2 image>]  # straight into the game
+mgs_snakes --data=<folder>                                           # everything of yours in that folder
 ```
 
 Known limits:
@@ -98,7 +103,7 @@ Known limits:
 Requirements: Visual Studio 2022 Build Tools (C++), CMake 3.25+, Ninja, clang-cl (LLVM).
 
 ```powershell
-# 1. Build: recompiles the game straight from your disc 1 image (RVZ, WIA, ISO or GCM)
+# 1. Build: recompiles the game straight from your disc 1 image (RVZ, WIA, GCZ, ISO or GCM)
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Disc "<your Twin Snakes disc 1.rvz>"
 
 # 2. Run
