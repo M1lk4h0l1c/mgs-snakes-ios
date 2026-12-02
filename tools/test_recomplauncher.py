@@ -5,10 +5,11 @@ game; needs no game files.
   python tools/test_recomplauncher.py [--schema <recomplauncher.json schema>] [--exe <mgs_snakes>] [--disc1 <disc 1>]
 
 --schema: validate against RecompLauncher's published schema (https://recomplauncher.com/schema/
-recomplauncher.json; needs the jsonschema module). --exe: run the setup step (--prepare) in a copy of
-the program in a temporary folder (Windows: hard links next to a user folder of its own; Linux:
-XDG_DATA_HOME there), never in your own user folder. --disc1 with --exe: your disc 1 image; the
-setup must accept it, and the settings.ini it writes must hold the manifest's defaults.
+recomplauncher.json; needs the jsonschema module). --exe: run the setup step (--prepare) as the
+launcher does, with RECOMPLAUNCHER_DATA in a temporary folder (on Windows from a hard-linked copy of
+the program with a user folder of its own), never in your own user folder. --disc1 with --exe: your
+disc 1 image; the setup must accept it, and the settings.ini it writes must hold the manifest's
+defaults.
 """
 import argparse
 import json
@@ -68,9 +69,12 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(i["role"], "disc")
             self.assertEqual(i["check"], {"ids": ["GGSEA4"]})
             # the images the game reads (src/common/disc_image.cpp; main.cpp findDisc)
-            self.assertEqual(i["formats"], [{"type": "file", "extensions": ["rvz", "iso", "gcm", "wia"]}])
-        self.assertFalse(inputs[0].get("optional", False))
-        self.assertTrue(inputs[1]["optional"])  # (found next to disc 1 otherwise)
+            self.assertEqual(i["formats"], [{"type": "file", "extensions": ["rvz", "iso", "gcm", "wia", "gcz"]}])
+            # (every disc required, as RecompLauncher's multi-disc example: optional inputs show as add-ons)
+            self.assertFalse(i.get("optional", False))
+        main = (ROOT / "src/runtime/main.cpp").read_text(encoding="utf-8")
+        for ext in i["formats"][0]["extensions"]:
+            self.assertIn(f'ext != ".{ext}"', main)
 
     def test_settings_are_the_games_own(self):
         m = manifest()
@@ -95,27 +99,28 @@ class ManifestTests(unittest.TestCase):
         groups = {g["id"] for g in m["groups"]}
         self.assertTrue(groups <= {s.get("group") for s in m["settings"]})
 
-    def test_places_follow_the_user_folder(self):
-        # mods.cpp userDir: user\ next to mgs_snakes.exe (Windows, portable), else %APPDATA%\Twin Snakes Recomp;
-        # SDL's pref path elsewhere (~/Library/Application Support/..., ~/.local/share/...)
-        self.assertIn('SDL_GetPrefPath(nullptr, "Twin Snakes Recomp")', (ROOT / "src/runtime/mods.cpp").read_text(encoding="utf-8"))
+    def test_places_are_in_data(self):
+        # Under RecompLauncher everything goes in {data} (RECOMPLAUNCHER_DATA: mods.cpp userDir), the shader
+        # cache in {data}/cache (gx_bridge.cpp), the memory card in {data}/saves (hw.cpp cardImagePath)
+        src = ROOT / "src/runtime"
+        self.assertIn('getenv("RECOMPLAUNCHER_DATA")', (src / "mods.cpp").read_text(encoding="utf-8"))
+        self.assertIn('mods::userDir() + "cache/"', (src / "gfx/gx_bridge.cpp").read_text(encoding="utf-8"))
+        self.assertIn("mods::dataDirGiven()", (src / "hw/hw.cpp").read_text(encoding="utf-8"))
         m = manifest()
-        bases = [("{install}/user", "{install}/user"),
-                 ("{config}/Twin Snakes Recomp", "{install}/mgs_snakes.exe"),
-                 ("{home}/Library/Application Support/Twin Snakes Recomp", "{install}/Twin Snakes Recomp.app"),
-                 ("{local}/Twin Snakes Recomp", None)]
-
-        def expect(sub):
-            return [{"path": b + sub, **({"if": c} if c else {})} for b, c in bases]
-
-        self.assertEqual(m["config"][0]["file"], expect("/settings.ini"))
-        sub = {"saves": "/saves", "logs": "/logs", "user": "", "textures": "/textures", "mods": "/mods"}
-        self.assertEqual(set(m["folders"]), set(sub))
-        for name, s in sub.items():
-            self.assertEqual(m["folders"][name], expect(s), name)
-        self.assertEqual(m["saves"], [b + "/saves" for b, _ in bases])
+        self.assertEqual(m["config"][0]["file"], [{"path": "{data}/settings.ini"}])
+        sub = {"saves": "/saves", "logs": "/logs", "data": "", "textures": "/textures", "mods": "/mods"}
+        self.assertEqual(m["folders"], {k: [{"path": "{data}" + s}] for k, s in sub.items()})
+        self.assertEqual(m["saves"], ["{data}/saves"])
         for a in m["actions"]:
-            self.assertIn(a["open"], m["folders"])
+            self.assertIn(a.get("open") or a["clear"].split("/")[0], m["folders"])
+        self.assertIn({"id": "cache", "label": "Shader cache", "clear": "data/cache"},
+                      [{k: a[k] for k in ("id", "label", "clear") if k in a} for a in m["actions"]])
+
+    def test_no_self_update_under_the_launcher(self):
+        text = (ROOT / "src/runtime/update.cpp").read_text(encoding="utf-8")
+        self.assertIn('getenv("RECOMPLAUNCHER")', text)
+        for fn in ("void check() {\n    if (launcherManaged()) return;", "void install() {\n    if (launcherManaged()) return;"):
+            self.assertIn(fn, text)
 
     def test_release_packages_carry_it(self):
         self.assertIn("recomplauncher.json", (ROOT / "tools/make_release_win.ps1").read_text(encoding="utf-8"))
@@ -137,7 +142,10 @@ class SetupStepTests(unittest.TestCase):
         # (Windows: on the program's drive, for hard links)
         self.tmp = Path(tempfile.mkdtemp(prefix="tsr setup ", dir=EXE.parent.parent if sys.platform == "win32" else None))
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("R2_", "RECOMPLAUNCHER"))}
-        self.env.update(SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", RECOMPLAUNCHER="1")
+        self.user = self.tmp / "recompdata"  # (what the launcher passes: {install}/recompdata, made before the step)
+        self.user.mkdir()
+        self.env.update(SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", RECOMPLAUNCHER="1", RECOMPLAUNCHER_DATA=str(self.user))
+        self.own = None  # the copy's own user folder (Windows), which must stay empty
         if sys.platform == "win32":
             app = self.tmp / "app"
             app.mkdir()
@@ -147,14 +155,13 @@ class SetupStepTests(unittest.TestCase):
                         os.link(f, app / f.name)
                     except OSError:
                         shutil.copy2(f, app / f.name)
-            (app / "user").mkdir()  # (portable: never %APPDATA%)
+            self.own = app / "user"
+            self.own.mkdir()  # (portable: never %APPDATA%, should the data folder be ignored)
             self.exe = app / EXE.name
-            self.user = app / "user"
         else:
             self.exe = EXE
-            self.env["XDG_DATA_HOME"] = str(self.tmp / "data")
             self.env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-            self.user = self.tmp / "data" / "Twin Snakes Recomp"
+            self.env["XDG_DATA_HOME"] = str(self.tmp / "xdg")  # (never your own, should the data folder be ignored)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -194,6 +201,8 @@ class SetupStepTests(unittest.TestCase):
         for s in manifest()["settings"]:
             for k, v in s["defaults"].items():
                 self.assertEqual(ini[k], v, s["id"])
+        if self.own:
+            self.assertEqual(list(self.own.iterdir()), [])
 
 
 if __name__ == "__main__":
