@@ -41,7 +41,8 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   German, Italian, Spanish or Japanese on any release (the discs all carry them; the USA release
   hides its others). The voices are English.
 - **Widescreen and ultrawide.** 16:9, 16:10, 21:9, 32:9 and 48:9 (three screens side by side),
-  with the game's view widened (not stretched) and the HUD moved to the screen edges: life and
+  with the game's view widened (not stretched; 16:10 shows what 16:9 does across and more above
+  and below, as native widescreen games do) and the HUD moved to the screen edges: life and
   O2 bars, radar, item and weapon windows, the pause screen's map. The PSG1 scope and the
   Stinger's sight keep their shape. An option removes the cutscene letterbox.
 - **CRT gamma.** The picture's gamma and colors moved toward how the game looked on a CRT TV (the
