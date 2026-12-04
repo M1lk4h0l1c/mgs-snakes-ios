@@ -154,8 +154,10 @@ version is out and opens its page.
 The APK (`TwinSnakesRecomp-v<version>-android-arm64.apk`) is for 64-bit ARM phones and handhelds
 with Vulkan 1.1 (Android 10 or newer). It is new and has had little testing on real devices:
 reports are welcome. Install it, start it and choose your disc 1 image in the system's file
-picker. For disc 2, copy its image into `Android/data/io.github.gminustwo.mgssnakes/files` over
-USB (that folder is also where settings, the memory card, save states and logs are). A controller
+picker. For disc 2, open "Game discs" on the launcher's first page and use DISC 2's "Choose the
+file" (the same picker; any folder, a memory card or a USB stick), or copy its image into
+`Android/data/io.github.gminustwo.mgssnakes/files` over USB (that folder is also where settings,
+the memory card, save states and logs are). Both are remembered for the next starts. A controller
 works, and so does touch: the launcher and the menu take taps (drag a page to scroll it), and in
 the game on-screen controls are named for what they do (WEAPON, PUNCH, CROUCH, ACTION, ITEMS,
 WEAPONS, FIRST PERSON, CODEC, PAUSE), with SAVE and LOAD state buttons that take a short hold.

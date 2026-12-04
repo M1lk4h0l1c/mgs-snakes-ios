@@ -47,7 +47,11 @@
 #include <future>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
+#ifdef __ANDROID__
+#include <unistd.h>  // (close: a picked document that was not taken)
+#endif
 
 #include "../hotkeys.h"
 #include "../hw/musyx_dsp.h"
@@ -2219,6 +2223,22 @@ std::string s_dialogFile, s_dialogErrorText;
 
 void discDialogOpen(int slot) {
     if (s_dialogOpen) return;
+#ifdef __ANDROID__
+    // Android: the app's own document picker (as for disc 1 at the first start), which keeps the
+    // permission across starts; SDL's dialog gave a content:// address nothing here could read, so
+    // disc 2 could not be chosen at all (issue #39). It waits for the choice: on a thread of its own.
+    s_dialogOpen = true;
+    s_dialogDisc = slot;
+    logf("menu", "disc %d: Android's document picker", slot + 1);
+    std::thread([] {
+        const std::string uri = android::pickDocument();
+        std::lock_guard lk(s_dialogMutex);
+        s_dialogDone = true;
+        s_dialogFailed = false;
+        s_dialogFile = uri;
+    }).detach();
+    return;
+#endif
     static const SDL_DialogFileFilter filters[] = {{"GameCube disc images (.iso, .gcm, .rvz, .wia, .gcz)", "iso;gcm;rvz;wia;gcz"},
                                                    {"All files", "*"}};
     // (in that disc's folder, else the other disc's, else Downloads)
@@ -2264,7 +2284,22 @@ void discDialogPoll() {
         }
         file = s_dialogFile;
     }
-    if (!file.empty()) discPick(file, s_dialogDisc);  // (empty: canceled)
+    if (file.empty()) return;  // (canceled)
+#ifdef __ANDROID__
+    // a document: read through a descriptor ("fd:<n>"); kept as the disc it turned out to be
+    const std::string path = android::openDocument(file);
+    if (path.empty()) {
+        s_discError = "Android could not open that file. Choose it again, or copy it to this device first.";
+        logf("menu", "disc %d: cannot open the document %s", s_dialogDisc + 1, file.c_str());
+        return;
+    }
+    int number = -1;
+    discProblem(path, nullptr, &number);
+    if (discPick(path, s_dialogDisc) && number >= 0) android::rememberDisc(number, file);
+    else close(atoi(path.c_str() + 3));
+#else
+    discPick(file, s_dialogDisc);
+#endif
 }
 
 // a disc drawn next to the status: gold when ready
@@ -2305,6 +2340,7 @@ void discCard(int slot) {
         line1 = "Needed near the middle of the story. It can be in another folder than disc 1.";
         line2 = second.note;
     }
+    if (line2.rfind("fd:", 0) == 0) line2 = "Picked in Android's file picker";  // (a document's descriptor: no path)
     const float px1 = ImGui::GetFontSize() * 0.8f, px2 = ImGui::GetFontSize() * 0.7f;
     dl->AddText(ImGui::GetFont(), px1, ImVec2(tx, p.y + 46.f * s_ui), kText,
                 fitText(line1.c_str(), tw * ImGui::GetFontSize() / px1).c_str());
@@ -2345,8 +2381,13 @@ void pageDisc() {
                                      " image (Ctrl+V), then Enter. Quotes around it are fine." +
                                      (slot ? " It can be in another folder than disc 1." : "");
         if (textRow("Path", edit, false, pathHelp.c_str())) discPick(edit, slot);
+#ifdef __ANDROID__
+        const std::string dialogHelp = "Pick disc " + n + " in Android's file picker: any folder, a memory card, a USB stick "
+                                       "or a cloud drive. Twin Snakes Recomp remembers it.";
+#else
         const std::string dialogHelp = "Pick disc " + n + " in your system's file dialog. On a Steam Deck in Game Mode "
                                        "use Find it below.";
+#endif
         if (buttonRow("Choose the file", s_dialogOpen && s_dialogDisc == slot ? "OPEN..." : "BROWSE", dialogHelp.c_str()))
             discDialogOpen(slot);
         const std::string findHelp = "Look through your folders here, with the controller or the keyboard: Twin Snakes "

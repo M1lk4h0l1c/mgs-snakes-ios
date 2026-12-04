@@ -148,6 +148,18 @@ bool discSetSecond(const std::string& path);             // disc 2 as the player
 // disc 2 for this disc 1: the one chosen (setting disc2_path, any folder), else next to disc 1, else
 // in the usual folders; "" if none. *note: why the one chosen before cannot be used.
 std::string discFindSecondFor(const std::string& first, std::string* note = nullptr);
+#ifdef __ANDROID__
+// Android (main.cpp): disc images are documents from the system's picker, read through descriptors
+// ("fd:<n>" paths, which last one run). pickDocument shows the picker and waits for the choice (call
+// it off the render thread): the document's address, "" if canceled. openDocument: that document as
+// a disc path, "" if it cannot be opened. rememberDisc: the document is that disc (0 = disc 1) from
+// the next start on (its permission kept).
+namespace android {
+std::string pickDocument();
+std::string openDocument(const std::string& uri);
+void rememberDisc(int number, const std::string& uri);
+}  // namespace android
+#endif
 void diWantDisc(int number);  // hw.cpp: the game asked for this disc (hle_game.cpp, DVDChangeDiskAsync)
 void diDiscChosen();          // hw.cpp: disc 2 chosen while the game waits for it: change it now
 void hwInit();

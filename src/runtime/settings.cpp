@@ -79,8 +79,10 @@ void set(const std::string& key, const std::string& value) {
     Settings& s = s_settings;
     const int n = atoi(value.c_str());
     if (key == "launcher") s.launcher = parseBool(value);
-    else if (key == "disc_path") s.discPath = value;
-    else if (key == "disc2_path") s.disc2Path = value;
+    // (an "fd:<n>" path - an Android document's descriptor - meant something only in the run that
+    // opened it: never kept; the app remembers the documents themselves)
+    else if (key == "disc_path") s.discPath = value.rfind("fd:", 0) == 0 ? std::string() : value;
+    else if (key == "disc2_path") s.disc2Path = value.rfind("fd:", 0) == 0 ? std::string() : value;
     else if (key == "fullscreen") s.fullscreen = parseBool(value);
     else if (key == "resolution") { if (n >= 0 && n < int(Resolution::Count)) s.resolution = Resolution(n); }
     else if (key == "msaa") s.msaa = n >= 4 ? 4 : 1;
@@ -312,9 +314,10 @@ bool save() {
     }
     fprintf(f, "# Twin Snakes Recomp settings (also editable in game: F1 or the controller's Back/Select button)\n");
     fprintf(f, "# your Twin Snakes disc 1 image (chosen in the launcher); empty: one next to Twin Snakes Recomp, else it asks\n");
-    fprintf(f, "disc_path=%s\n", s.discPath.c_str());
+    const auto kept = [](const std::string& p) { return p.rfind("fd:", 0) == 0 ? std::string() : p; };
+    fprintf(f, "disc_path=%s\n", kept(s.discPath).c_str());
     fprintf(f, "# your disc 2 image (chosen in the launcher; any folder); empty: the one next to disc 1\n");
-    fprintf(f, "disc2_path=%s\n", s.disc2Path.c_str());
+    fprintf(f, "disc2_path=%s\n", kept(s.disc2Path).c_str());
     fprintf(f, "# the launcher (these settings before the game starts); 0: straight into the game\n");
     fprintf(f, "launcher=%d\n", s.launcher);
     fprintf(f, "fullscreen=%d\n", s.fullscreen);

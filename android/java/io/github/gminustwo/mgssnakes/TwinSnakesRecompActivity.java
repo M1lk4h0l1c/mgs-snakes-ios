@@ -30,6 +30,7 @@ public class TwinSnakesRecompActivity extends SDLActivity {
     private static final int REQUEST_DISC = 0x5453;
     private static final String PREFS = "mgs_snakes";
     private static final String KEY_DISC = "disc_uri";
+    private static final String KEY_DISC2 = "disc2_uri";
 
     private static final Object sPickLock = new Object();
     private static boolean sPickDone;
@@ -85,6 +86,15 @@ public class TwinSnakesRecompActivity extends SDLActivity {
         prefs().edit().putString(KEY_DISC, uri).apply();
     }
 
+    /** Disc 2's document, picked on the launcher's disc page ("" if none). */
+    public static String savedDisc2Uri() {
+        return prefs().getString(KEY_DISC2, "");
+    }
+
+    public static void saveDisc2Uri(String uri) {
+        prefs().edit().putString(KEY_DISC2, uri).apply();
+    }
+
     /** Opens a document for reading; the native side owns the descriptor. -1 on failure. */
     public static int openUriFd(String uri) {
         try {
@@ -95,7 +105,8 @@ public class TwinSnakesRecompActivity extends SDLActivity {
         }
     }
 
-    /** Shows the system's document picker and waits for the choice (called on SDL's thread). */
+    /** Shows the system's document picker and waits for the choice (on SDL's thread before the
+     *  window, or on a thread of the menu's: the game keeps drawing meanwhile). */
     public static String pickDisc() {
         synchronized (sPickLock) {
             sPickDone = false;

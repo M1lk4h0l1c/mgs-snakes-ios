@@ -221,6 +221,16 @@ bool callVoid(const char* name) {
     c.env->CallStaticVoidMethod(c.cls, c.m);
     return !c.env->ExceptionCheck();
 }
+
+std::string pickDocument() { return callString("pickDisc"); }
+std::string openDocument(const std::string& uri) {
+    const int fd = uri.empty() ? -1 : callIntWithString("openUriFd", uri);
+    return fd >= 0 ? "fd:" + std::to_string(fd) : std::string();
+}
+void rememberDisc(int number, const std::string& uri) {
+    callVoidWithString(number == 1 ? "saveDisc2Uri" : "saveDiscUri", uri);
+    logf("disc", "disc %d remembered: %s", number + 1, uri.c_str());
+}
 }  // namespace android
 #endif
 
@@ -601,6 +611,24 @@ std::string discFindSecondFor(const std::string& first, std::string* note) {
         if (problem.empty()) return chosen;
         if (note && note->empty()) *note = "The disc 2 chosen before (" + chosen + ") cannot be used now: " + problem;
     }
+#ifdef __ANDROID__
+    // the document picked as disc 2 before (the launcher's disc page): opened once per run
+    {
+        static std::string uri, path;
+        const std::string saved = android::callString("savedDisc2Uri");
+        if (!saved.empty() && saved != uri) {
+            if (path.rfind("fd:", 0) == 0) close(atoi(path.c_str() + 3));
+            uri = saved;
+            path = android::openDocument(saved);
+            if (path.empty()) logf("disc", "cannot open disc 2's document %s (moved or deleted?)", saved.c_str());
+        }
+        if (!path.empty()) {
+            const std::string problem = discSecondProblem(path);
+            if (problem.empty()) return path;
+            if (note && note->empty()) *note = "The disc 2 picked before cannot be used now: " + problem;
+        }
+    }
+#endif
     if (std::string s = discFindPartner(first, 1); !s.empty()) return s;
     return ::findDisc(1);
 }
