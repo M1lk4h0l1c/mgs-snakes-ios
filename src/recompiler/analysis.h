@@ -40,7 +40,11 @@ struct Config {
         uint32_t addr, bss;
     };
     std::vector<Rel> rels;
-    bool load(const std::string& dir);
+    // the release (its game ID): the code goes into namespace rt::<region>, with a RegionCode table
+    std::string region = "GGSEA4";
+    // hooks.txt: the config dir's own, else hooksPath (the hooks are by name: the USA list serves
+    // every release whose symbols.txt names the same functions)
+    bool load(const std::string& dir, const std::string& hooksPath = {});
 };
 
 class Analysis {

@@ -27,7 +27,7 @@ static bool readLines(const std::string& path, std::vector<std::vector<std::stri
     return true;
 }
 
-bool Config::load(const std::string& dir) {
+bool Config::load(const std::string& dir, const std::string& hooksPath) {
     std::vector<std::vector<std::string>> lines;
     if (readLines(dir + "/symbols.txt", lines)) {
         for (auto& l : lines)
@@ -58,7 +58,7 @@ bool Config::load(const std::string& dir) {
         }
     };
     lines.clear();
-    if (readLines(dir + "/hooks.txt", lines)) {
+    if (readLines(dir + "/hooks.txt", lines) || (!hooksPath.empty() && readLines(hooksPath, lines))) {
         for (auto& l : lines) {
             if (l.size() < 2) continue;
             uint32_t a;

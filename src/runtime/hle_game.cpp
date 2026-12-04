@@ -22,9 +22,14 @@
 
 namespace rt {
 
-// An address named in config/GGSEA4/symbols.txt (functions and data the runtime uses), or 0
-// when it has not been identified: callers then leave out what needs it.
+// An address named in config/<release>/symbols.txt (functions and data the runtime uses), or 0
+// when it has not been identified: callers then leave out what needs it. Callers keep it in
+// statics, so it must not be asked before the disc's release is chosen (main.cpp): logged if it is.
 u32 gameSym(const char* name) {
+    if (!regionChosen()) {
+        static int n = 0;
+        if (n++ < 20) logf("region", "error: %s looked up before the disc's release was chosen", name);
+    }
     for (const SymName* s = g_symNames; s->name; s++)
         if (!strcmp(s->name, name)) return s->addr;
     return 0;
@@ -189,9 +194,11 @@ void bootSkipTick() {
 // symbols.txt; the module's data points at them from 0x7F493638) hold its name at +0x30 -
 // "area01a" at the dock, "area02a_helipad" and the like elsewhere. Which of the two is the
 // current one and which the next is not known yet: the log names both when they differ. Read
-// from MEM1 directly (fixed addresses: the bss is checked at OSLink), never through the VM.
+// from MEM1 directly (fixed addresses: the bss is checked at OSLink), never through the VM. Only
+// once the module is linked: before, its bss is heap the loader used (Japan's disc leaves bytes
+// there that read as a name).
 std::string stageName(const char* sym) {
-    const u32 a = gameSym(sym);
+    const u32 a = codepatch::moduleLive() ? gameSym(sym) : 0;
     if (!a) return {};
     const u8* p = physPtr((a + 0x30) & 0x01FFFFFFu, 24);
     if (!p) return {};
@@ -253,6 +260,41 @@ bool codecOpen() {
     return s_codec;
 }
 
+// --- language ---------------------------------------------------------------------------------
+// The game's text and subtitle language (setting language). main.dol's GameBoot picks it from the
+// disc's region byte - 'E' English, 'J' Japanese, 'P' the console's language - into GameLanguage,
+// which the module reads whenever it loads text, and calls BootStartGame right after: the setting's
+// language goes in there, before anything has read it. Every release's data holds the languages
+// (the USA disc hides its others: a known Gecko code changes the same byte).
+static const char* languageName(int v) {
+    switch (v) {
+    case 1: return "English";
+    case 2: return "French";
+    case 3: return "German";
+    case 4: return "Italian";
+    case 5: return "Spanish";
+    case 7: return "Japanese";
+    }
+    return "?";
+}
+
+void hle_BootStartGame(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("BootStartGame"));
+    if (!orig) fatal("hle_BootStartGame: BootStartGame is not hooked at its symbols.txt address");
+    if (const u32 at = gameSym("GameLanguage")) {
+        const int game = rd8(at);
+        const int i = std::clamp(settings::get().language, 0, settings::kLanguageCount - 1);
+        const int want = settings::kLanguageGameValue[i];
+        if (want && want != game) {
+            wr8(at, u32(want));
+            logf("game", "language: %s (the setting Language; the disc's own is %s)", languageName(want), languageName(game));
+        } else {
+            logf("game", "language: %s%s", languageName(game), want ? "" : " (the disc's own)");
+        }
+    }
+    orig(c);
+}
+
 // --- cheats -----------------------------------------------------------------------------------
 // The game keeps Snake's state in one status record (the area's name at +0x30 - StageSlotA - and
 // what the LIFE bar and the O2 gauge show: life +0x11E with its most at +0x120, O2 +0x122 with its
@@ -280,12 +322,18 @@ constexpr u32 kGripLevel = 0x154, kAlertPhase = 0x13E, kGameTime = 0x160 /* u32 
 
 inline s16 rd16s(u32 a) { return s16(rd16(a)); }
 
+// The offsets above are the USA release's. Europe and Japan (later builds) have 4 more bytes in the
+// record at +0xE0: every field from there on is 4 further (their code's accesses to each one, matched
+// function by function with the USA code, and the records in memory at the dock line up that way).
+// Snake's actor, the torture's object, the first-person view and Psycho Mantis's results are unchanged.
+inline u32 recOff(u32 usa) { return usa >= 0xE0 && regionId()[3] != 'E' ? usa + 4 : usa; }
+
 // The status record (StageSlotTable's first pointer; that table is in paged module data), found from
 // the bss pointer to its weapon array: 0 while the game has none in MEM1.
 u32 statusRecord() {
     static const u32 ammoPtr = gameSym("WeaponAmmoPtr");
     const u32 ammo = ammoPtr ? rd32(ammoPtr) : 0;
-    return isMem1(ammo) && ammo >= 0x80000000u + kAmmoInRecord ? ammo - kAmmoInRecord : 0;
+    return isMem1(ammo) && ammo >= 0x80000000u + recOff(kAmmoInRecord) ? ammo - recOff(kAmmoInRecord) : 0;
 }
 
 void cheatsTick() {
@@ -300,8 +348,8 @@ void cheatsTick() {
     if (!ammoPtr || !ammoMaxPtr) return;
     const u32 ammo = rd32(ammoPtr), ammoMax = rd32(ammoMaxPtr);
     // (only while the record is where the game keeps it: MEM1, the bss)
-    if (!isMem1(ammo) || !isMem1(ammoMax) || ammo < 0x80000000u + kAmmoInRecord) return;
-    const u32 rec = ammo - kAmmoInRecord;
+    if (!isMem1(ammo) || !isMem1(ammoMax) || ammo < 0x80000000u + recOff(kAmmoInRecord)) return;
+    const u32 rec = ammo - recOff(kAmmoInRecord);
     // R2_GIVE_WEAPON=<slot> (tests, with a cheat on): Snake has that weapon (3: the SOCOM) - the
     // weapon window with something in it
     if (static const char* give = getenv("R2_GIVE_WEAPON"); give && *give) {
@@ -315,8 +363,8 @@ void cheatsTick() {
     static bool told = false;
     if (!told) {
         told = true;
-        logf("cheat", "status record %08X: life %d/%d, O2 %d/%d", rec, rd16s(rec + kLife), rd16s(rec + kLifeMax),
-             rd16s(rec + kO2), rd16s(rec + kO2Max));
+        logf("cheat", "status record %08X: life %d/%d, O2 %d/%d", rec, rd16s(rec + recOff(kLife)), rd16s(rec + recOff(kLifeMax)),
+             rd16s(rec + recOff(kO2)), rd16s(rec + recOff(kO2Max)));
     }
     static const u32 actorPtr = gameSym("SnakeActorPtr");
     const u32 actor = actorPtr ? rd32(actorPtr) : 0;
@@ -326,18 +374,18 @@ void cheatsTick() {
     if (static const bool log = envFlag("R2_CHEAT_LOG"); log) {
         static s16 last[5] = {};
         static const u32 rounds = gameSym("MagazineRounds");
-        const s16 now[5] = {rd16s(rec + kLife), actorOk ? rd16s(actor + kActorLife) : s16(-999), rd16s(rec + kO2),
+        const s16 now[5] = {rd16s(rec + recOff(kLife)), actorOk ? rd16s(actor + kActorLife) : s16(-999), rd16s(rec + recOff(kO2)),
                             actorOk ? rd16s(actor + kActorGrip) : s16(-999), rounds ? rd16s(rounds) : s16(-999)};
         if (memcmp(now, last, sizeof now)) {
             memcpy(last, now, sizeof now);
-            logf("cheat", "life %d (actor %d) of %d, O2 %d, grip %d, magazine %d", now[0], now[1], rd16s(rec + kLifeMax),
+            logf("cheat", "life %d (actor %d) of %d, O2 %d, grip %d, magazine %d", now[0], now[1], rd16s(rec + recOff(kLifeMax)),
                  now[2], now[3], now[4]);
         }
     }
     if (s.invincible || s.passTorture) {
-        const s16 life = rd16s(rec + kLife), most = rd16s(rec + kLifeMax);
+        const s16 life = rd16s(rec + recOff(kLife)), most = rd16s(rec + recOff(kLifeMax));
         if (life > 0 && most > 0 && life < most) {
-            wr16(rec + kLife, u16(most));
+            wr16(rec + recOff(kLife), u16(most));
             if (!s_inPlay) {  // (the torture cheat in a cutscene or event stage: once a stage)
                 static std::string told;
                 const std::string stage = stageName("StageSlotA");
@@ -355,8 +403,8 @@ void cheatsTick() {
     }
     if (!s_inPlay) return;  // (the rest only in play)
     if (s.infiniteO2) {
-        const s16 o2 = rd16s(rec + kO2), most = rd16s(rec + kO2Max);
-        if (o2 >= 0 && most > 0 && o2 < most) wr16(rec + kO2, u16(most));
+        const s16 o2 = rd16s(rec + recOff(kO2)), most = rd16s(rec + recOff(kO2Max));
+        if (o2 >= 0 && most > 0 && o2 < most) wr16(rec + recOff(kO2), u16(most));
     }
     if (s.infiniteAmmo)
         for (int w = 0; w < kWeapons; w++) {
@@ -383,7 +431,7 @@ void cheatsTick() {
     }
     static const u32 itemsPtr = gameSym("ItemCountPtr");
     const u32 items = itemsPtr ? rd32(itemsPtr) : 0;
-    if (isMem1(items) && items == rec + 0x364) {  // (the item array right after the weapons')
+    if (isMem1(items) && items == rec + recOff(0x364)) {  // (the item array right after the weapons')
         if (s.stealthSuit && rd16s(items + 2 * kItemStealth) < 1) wr16(items + 2 * kItemStealth, 1);
         if (s.bandana && rd16s(items + 2 * kItemBandana) < 1) wr16(items + 2 * kItemBandana, 1);
         // Dolphin's codes (cheat_list.h): items kept at least at their count, the PAL key's form held
@@ -403,14 +451,14 @@ void cheatsTick() {
             if (rd16s(ammo + 2 * g.slot) < want) wr16(ammo + 2 * g.slot, u16(want));
         }
     // The grip level (the pull-ups, up to 300). (The radar in alert mode: hle_RadarUpdate.)
-    if (s.maxGrip && rd16s(rec + kGripLevel) < 300) wr16(rec + kGripLevel, 300);
+    if (s.maxGrip && rd16s(rec + recOff(kGripLevel)) < 300) wr16(rec + recOff(kGripLevel), 300);
     // the end-of-game rank's figures (the codes' values): total time 160 retraces, saves 0,
     // continues 0, kills 999, rations used 0
-    if (s.rankLowTime && rd32(rec + kGameTime) != 160) wr32(rec + kGameTime, 160);
-    if (s.rankNoSaves && rd16(rec + kSaves) != 0) wr16(rec + kSaves, 0);
-    if (s.rankNoContinues && rd16(rec + kContinues) != 0) wr16(rec + kContinues, 0);
-    if (s.rank999Kills && rd16(rec + kKills) != 999) wr16(rec + kKills, 999);
-    if (s.rankNoRations && rd16(rec + kRationsUsed) != 0) wr16(rec + kRationsUsed, 0);
+    if (s.rankLowTime && rd32(rec + recOff(kGameTime)) != 160) wr32(rec + recOff(kGameTime), 160);
+    if (s.rankNoSaves && rd16(rec + recOff(kSaves)) != 0) wr16(rec + recOff(kSaves), 0);
+    if (s.rankNoContinues && rd16(rec + recOff(kContinues)) != 0) wr16(rec + recOff(kContinues), 0);
+    if (s.rank999Kills && rd16(rec + recOff(kKills)) != 999) wr16(rec + recOff(kKills), 999);
+    if (s.rankNoRations && rd16(rec + recOff(kRationsUsed)) != 0) wr16(rec + recOff(kRationsUsed), 0);
 }
 
 // --- Ocelot's torture ----------------------------------------------------------------------------
@@ -428,7 +476,7 @@ void hle_TortureUpdate(Ctx& c) {
     const u32 obj = c.r[3];
     const bool on = settings::get().passTorture && isMem1(obj) && isMem1(obj + kTortureLife + 2);
     const u32 rec = on ? statusRecord() : 0;
-    const s16 most = rec ? rd16s(rec + kLifeMax) : 0;
+    const s16 most = rec ? rd16s(rec + recOff(kLifeMax)) : 0;
     const auto fill = [&] {
         const s16 life = rd16s(obj + kTortureLife);
         if (life > 0 && life < most) wr16(obj + kTortureLife, u16(most));
@@ -457,7 +505,7 @@ void hle_RadarUpdate(Ctx& c) {
     static const GuestFn orig = lookupOrig(gameSym("RadarUpdate"));
     if (!orig) fatal("hle_RadarUpdate: RadarUpdate is not hooked at its symbols.txt address");
     const u32 rec = settings::get().radarAlert && s_inPlay ? statusRecord() : 0;
-    const s16 phase = rec ? rd16s(rec + kAlertPhase) : 0;
+    const s16 phase = rec ? rd16s(rec + recOff(kAlertPhase)) : 0;
     static s16 s_told = 0;
     if (phase < 1 || phase > 3) {
         if (rec) s_told = 0;
@@ -469,9 +517,9 @@ void hle_RadarUpdate(Ctx& c) {
         logf("cheat", "radar in alert mode: the radar shows the map (the game's phase: %s)",
              phase == 1 ? "alert" : phase == 2 ? "evasion" : "caution");
     }
-    wr16(rec + kAlertPhase, 0);
+    wr16(rec + recOff(kAlertPhase), 0);
     orig(c);
-    if (rd16s(rec + kAlertPhase) == 0) wr16(rec + kAlertPhase, u16(phase));
+    if (rd16s(rec + recOff(kAlertPhase)) == 0) wr16(rec + recOff(kAlertPhase), u16(phase));
 }
 
 // --- raw mouse look (issue #5) --------------------------------------------------------------------
@@ -609,15 +657,15 @@ void hle_MantisReadCard(Ctx& c) {
         }
     }
     const u32 rec = s.mantisSaves >= 0 ? statusRecord() : 0;
-    const u32 real = rec ? rd16(rec + kSaves) : 0;
+    const u32 real = rec ? rd16(rec + recOff(kSaves)) : 0;
     if (rec) {
         const u32 shown = s.mantisSaves ? 20 : 3;
         if (log) logf("game", "  saves he counts: %u as set (the game's own %u)", shown, real);
-        wr16(rec + kSaves, shown);
+        wr16(rec + recOff(kSaves), shown);
     }
     if (log) s_logged = c.r[3];
     orig(c);
-    if (rec) wr16(rec + kSaves, real);
+    if (rec) wr16(rec + recOff(kSaves), real);
 }
 
 // Every retrace (hw.cpp onVi): the cheats, and a [state] line whenever the area changes.

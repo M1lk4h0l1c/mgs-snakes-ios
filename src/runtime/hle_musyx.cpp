@@ -1,5 +1,4 @@
 // MusyX CPU-side hooks (hooks.txt), see hw/musyx_dsp.cpp for the DSP side.
-#include "funcs.h"
 #include "runtime.h"
 
 namespace rt {

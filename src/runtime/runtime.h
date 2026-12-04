@@ -160,6 +160,20 @@ std::string openDocument(const std::string& uri);
 void rememberDisc(int number, const std::string& uri);
 }  // namespace android
 #endif
+// --- releases of the game (region.cpp) --------------------------------------------------------
+// One program holds the recompiled code of every release it was built with (USA GGSEA4, Europe
+// GGSPA4, Japan GGSJA4; table.h). The disc decides which runs: selectRegion before the game boots.
+struct RegionCode;
+const RegionCode* findRegion(const std::string& gameId);  // nullptr: not built into this program
+void selectRegion(const RegionCode* r);                   // nullptr: the first built in (USA)
+const char* regionId();                                    // "GGSEA4" ...
+const char* regionName(const std::string& gameId);         // "USA", "Europe", "Japan" or ""
+std::string regionList();  // the releases built in, for messages ("USA (GGSEA4), Europe (GGSPA4) or Japan (GGSJA4)")
+// main.cpp: the game ID of the disc being run, or before it boots of disc 1 as chosen so far (the
+// launcher can pick another); "GGSEA4" when none is known. Per-release files: the card, save states.
+std::string currentGameId();
+bool regionChosen();  // region.cpp: the disc's release is selected (main.cpp, before it boots)
+bool inGameText(u32 addr);  // region.cpp: in main.dol's or the module's code (the release's translated functions)
 void diWantDisc(int number);  // hw.cpp: the game asked for this disc (hle_game.cpp, DVDChangeDiskAsync)
 void diDiscChosen();          // hw.cpp: disc 2 chosen while the game waits for it: change it now
 void hwInit();

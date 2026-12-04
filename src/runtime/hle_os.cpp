@@ -127,8 +127,8 @@ void hle_memcpy(Ctx& c) {
     const u32 dst = c.r[3], src = c.r[4], n = c.r[5];
     auto inMem1 = [](u32 a, u32 len) { return a >= 0x80000000u && a <= 0x81800000u && len <= 0x81800000u - a; };
     if (g_watch || !inMem1(dst, n) || !inMem1(src, n)) {
-        static const GuestFn orig = lookupOrig(0x8000519Cu);
-        if (!orig) fatal("hle_memcpy: memcpy is not hooked at 8000519C");
+        static const GuestFn orig = lookupOrig(gameSym("memcpy"));
+        if (!orig) fatal("hle_memcpy: memcpy is not hooked at its symbols.txt address");
         orig(c);
         return;
     }

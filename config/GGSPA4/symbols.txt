@@ -1,0 +1,113 @@
+# The symbols of config/GGSEA4/symbols.txt in GGSPA4 (Europe), written by tools/region_match.py symbols;
+# '# manual' lines were checked by hand and are kept. Each comment: the USA address, how it was found.
+# Module bss addresses are at this release's bss (layout.txt).
+# Names for GGSEA4 (Metal Gear Solid: The Twin Snakes, USA rev 0; main.dol and mgso.rel are the
+# same on both discs), identified by analysis: functions and the data words the runtime uses.
+# There are no symbols for this game. "sigmatch" = found with tools/sigmatch.py from Red Three's
+# identifications in Rebel Strike, which has the same SDK (masked code: call targets,
+# small-data offsets and address halves left out).
+# <address> <name>
+8000519C memcpy                  # USA 8000519C: code 8000519C+0 -> 8000519C+0 (unique, same)
+80005240 __start                 # USA 80005240: code 80005240+0 -> 80005240+0 (unique, same)
+800064A0 GameBoot                # USA 800064A0: code 800064A0+0 -> 800064A0+0 (unique, same)
+800070E4 BootStartGame           # USA 800070E4: code 800070E4+0 -> 800070E4+0 (unique, same)
+801E7DD8 GameLanguage            # USA 801E8018: data exact (93 of 93 votes)
+# SDK OS (2003 SDK, 0x2301: OS and DVD "Jul 23 2003", most others "Apr 17 2003")
+8001D8F8 OSSetCurrentContext     # USA 8001E2AC: code 8001E2AC+0 -> 8001D8F8+0 (unique, same)
+8001D954 OSGetCurrentContext     # USA 8001E308: code 8001E308+0 -> 8001D954+0 (call, same)
+8001D960 OSSaveContext           # USA 8001E314: code 8001E314+0 -> 8001D960+0 (unique, same)
+8001D9E0 OSLoadContext           # USA 8001E394: code 8001E394+0 -> 8001D9E0+0 (unique, same)
+8001DAB8 OSGetStackPointer       # USA 8001E46C: code 8001E46C+0 -> 8001DAB8+0 (unique, same)
+8001DAF0 OSClearContext          # USA 8001E4A4: code 8001E4A4+0 -> 8001DAF0+0 (unique, same)
+8001DB14 OSInitContext           # USA 8001E4C8: code 8001E4C8+0 -> 8001DB14+0 (unique, same)
+8001DBD0 OSDumpContext           # USA 8001E584: code 8001E584+0 -> 8001DBD0+0 (unique, same)
+8001FCCC OSDisableInterrupts     # USA 80020680: code 80020680+0 -> 8001FCCC+0 (unique, same)
+8001FCE0 OSEnableInterrupts      # USA 80020694: code 80020694+0 -> 8001FCE0+0 (unique, same)
+8001FCF4 OSRestoreInterrupts     # USA 800206A8: code 800206A8+0 -> 8001FCF4+0 (unique, same)
+8001B63C PPCHalt                 # USA 8001BFF0: code 8001BFF0+0 -> 8001B63C+0 (unique, same)
+8001DF44 OSReport                # USA 8001E8F8: code 8001E8F8+0 -> 8001DF44+0 (unique, same)
+8001DFC4 OSPanic                 # USA 8001E978: code 8001E978+0 -> 8001DFC4+0 (unique, same)
+8001C11C OSDefaultExceptionHandler # USA 8001CAD0: code 8001CAD0+0 -> 8001C11C+0 (unique, same)
+80026FE8 DVDReadAsyncPrio        # USA 8002799C: code 8002799C+0 -> 80026FE8+0 (unique, same)
+8002913C DVDChangeDiskAsync      # USA 80029AF0: code 80029AF0+0 -> 8002913C+0 (unique, same)
+80020EC0 RealMode                # USA 80021874: code 80021874+0 -> 80020EC0+0 (unique, same)
+80020E40 Config24MB              # USA 800217F4: code 800217F4+0 -> 80020E40+0 (order, same)
+80020AD8 OSLink                  # USA 8002148C: code 8002148C+0 -> 80020AD8+0 (unique, same)
+80062ED0 PadClampRegion          # USA 800630B0: data exact (6 of 6 votes)
+8002D480 PADClampCircle          # USA 8002DE34: code 8002DE34+0 -> 8002D480+0 (unique, same)
+8002F5BC AISrcInit               # USA 8002FF70: tools/sigmatch.py exact (region_match did not pair it) # manual
+# The module loader (main.dol): reads shared/mgso.rel (mgso_pal.rel, mgso_kor.rel by region)
+# into a heap buffer, copies it to 0x7F008000 (virtual memory), allocates its bss and links it
+800066F8 LoadModule              # USA 800066F8: code 800066F8+0 -> 800066F8+0 (unique, same)
+80006814 LoadGameModule          # USA 80006814: code 80006814+0 -> 80006814+0 (order-diff, aligned 0.99)
+800055E0 VMSetup                 # USA 800055E0: code 800055E0+0 -> 800055E0+0 (unique, same)
+# The SDK's VM library (virtual memory at 0x7E000000-0x7FFFFFFF paged from ARAM; mgso.rel lives there)
+80048E38 VMSetSdr1               # USA 800497EC: code 800497EC+0 -> 80048E38+0 (unique, same)
+80048E80 VMInstallVectors        # USA 80049834: code 80049834+0 -> 80048E80+0 (unique, same)
+80048FFC VMDsiVector             # USA 800499B0: code 800499B0+0 -> 80048FFC+0 (unique, same)
+800491A4 VMIsiVector             # USA 80049B58: code 80049B58+0 -> 800491A4+0 (unique, same)
+80049140 VMDsiHandler            # USA 80049AF4: code 80049AA4+50 -> 800490F0+50 (unique, same)
+# The SDK's AX library (audio): its DSP ucode is run by src/runtime/hw/ax_dsp.cpp
+8003167C AXInit                  # USA 80032030: code 80032030+0 -> 8003167C+0 (unique, same)
+80032A80 AXOutInit               # USA 80033434: code 80033434+0 -> 80032A80+0 (unique, same)
+800326B0 AXOutNewFrame           # USA 80033064: code 80033064+0 -> 800326B0+0 (unique, same)
+80031FC8 AXBuildCommandList      # USA 8003297C: code 8003297C+0 -> 80031FC8+0 (unique, same)
+80032868 AXOutAiCallback         # USA 8003321C: code 8003321C+0 -> 80032868+0 (unique, same)
+80032930 AXOutResumeCallback     # USA 800332E4: code 800332E4+0 -> 80032930+0 (unique, same)
+# Game threads in main.dol
+8004C948 GxFifoThread            # USA 8004BED8: code 8004BED8+0 -> 8004C948+0 (unique, same)
+8004C954 GxFifoThreadLoop        # USA 8004BEE4: code 8004BED8+C -> 8004C948+C (unique, same)
+8004C960 GxFifoWork              # USA 8004BEF0: code 8004BEF0+0 -> 8004C960+0 (unique, same)
+80040748 GXGetFifoPtrs           # USA 800410FC: code 800410FC+0 -> 80040748+0 (unique, same)
+80023580 OSYieldThread           # USA 80023F34: code 80023F34+0 -> 80023580+0 (unique, same)
+80023328 SelectThread            # USA 80023CDC: code 80023CDC+0 -> 80023328+0 (unique, same)
+80023474 OSIdleLoop              # USA 80023E28: code 80023CDC+14C -> 80023328+14C (unique, same)
+# Game state (the module's bss, 0x8054A180+; data in the module's virtual memory)
+7F47D798 StageSlotTable          # USA 7F493638: data exact (3515 of 3519 votes)
+80566590 StageSlotA              # USA 805A18F8: data near 805A16F8+200 (10 of 10 votes)
+805680F8 StageSlotB              # USA 805A345C: StageSlotA + 0x1B68 (the record is 4 bytes longer here; its name seen at +0x30 at the title) # manual
+# The game's status record (the one StageSlotTable's first pointer names: the LIFE bar and O2 gauge
+# read it): life +0x11E, its most +0x120, O2 +0x122, its most +0x124; s16 arrays per weapon and item
+80556C60 WeaponAmmoPtr           # USA 80556C90: data exact (26 of 26 votes)
+80556C64 WeaponAmmoMaxPtr        # USA 80556C94: data exact (15 of 15 votes)
+80556C68 ItemCountPtr            # USA 80556C98: data exact (31 of 31 votes)
+80556C6C ItemCountMaxPtr         # USA 80556C9C: data exact (16 of 16 votes)
+805577DC SnakeActorPtr           # USA 8055780C: data exact (586 of 586 votes)
+805B08F6 MagazineSize            # USA 80580936: data near 80580934+2 (8 of 8 votes)
+805B08FA MagazineRounds          # USA 8058093A: data near 80580938+2 (47 of 47 votes)
+# Cameras (the module): every 3D view's projection comes from MakeProjection, at exactly 4:3
+7F12FBEC ViewSetup               # USA 7F3BF15C: code 7F3BF15C+0 -> 7F12FBEC+0 (order-diff, aligned 0.98)
+7F116840 MakeProjection          # USA 7F114BA0: code 7F114BA0+0 -> 7F116840+0 (unique, same)
+7F11D1FC RenderView              # USA 7F3AA360: code 7F3AA360+0 -> 7F11D1FC+0 (unique, same)
+80045F04 GXSetProjection         # USA 800468B8: code 800468B8+0 -> 80045F04+0 (unique, same)
+80045FA8 GXSetProjectionv        # USA 8004695C: tools/sigmatch.py exact (region_match did not pair it) # manual
+800462C0 GXSetViewport           # USA 80046C74: code 80046C74+0 -> 800462C0+0 (unique, same)
+800251D0 MTX44Transpose          # USA 80025B84: code 80025B84+0 -> 800251D0+0 (unique, same)
+
+# The frame snapshot (the codec's background: the scene as the call came in)
+8004D5B4 XfbToTexture            # USA 8004CB44: code 8004CB44+0 -> 8004D5B4+0 (unique, same)
+8020B920 XfbRenderModePtr        # USA 8020BD50: data exact (21 of 21 votes)
+8020E138 XfbToTextureBlack       # USA 8020E568: data exact (3 of 3 votes)
+# The game's 2D overlay pass: the radar's dark box, the first-person view's tint and head shadow,
+# and the crawl view's dark ring (first person in a duct or a gap under a wall). A draw callback
+# registered at boot (7F2E4628; its texture setup 7F2E46E8: a white 8x8 RGBA8 at 80581180, texture
+# object 80581140), called every frame.
+7F3FB31C OverlayDraw             # USA 7F2E43A4: code 7F2E43A4+0 -> 7F3FB31C+0 (unique, same)
+# First-person view (Z held, and the crawl view): found by memory diffs in the holding cells
+805576FC FirstPersonFlag         # USA 8055772C: data exact (110 of 110 votes)
+8055771C FirstPersonPitch        # USA 8055774C: data exact (91 of 91 votes)
+80556C88 HudWindowFlags          # USA 80556CB8: data exact (36 of 36 votes)
+# Psycho Mantis reads the memory card (his actor, 0x710 bytes: the scan's results at +0x6F8 - [0] a
+# card, [1] this game's saves, [2] their files, [3..6] Melee / Sunshine / Wind Waker / Eternal Darkness
+# files; the scan 7F31C3B4 -> 7F31C158 probe + mount, 7F31C0A8 this game's files, 7F31BFB4 the four
+# games, codes at 7F489CF0)
+7F09CDB0 TortureUpdate           # USA 7F0A41E4: code 7F0A41E4+0 -> 7F09CDB0+0 (order-diff, aligned 0.99)
+7F046A84 MantisReadCard          # USA 7F04E08C: code 7F04E08C+0 -> 7F046A84+0 (order-diff, aligned 1.00)
+8055771E FirstPersonYaw          # USA 8055774E: data exact (11 of 11 votes)
+7F3C3348 FirstPersonView         # USA 7F292570: code 7F292570+0 -> 7F3C3348+0 (order-diff, aligned 1.00)
+# The alert phase (the status record + 0x13E: 0 sneaking, 1 alert, 2 evasion, 3 caution), run every frame by
+# 7F17176C (r3 = the alert manager 805724C0, +0x20 the alert level: 1024 or more starts an alert). The radar's
+# update (its object's act function, registered at 7F2EE068) asks 7F2EBC94 for its mode - 4 (jammed) when
+# game flag 16 or 128 is set, else the phase - into the radar + 0xA4, and 7F2ED0DC (called only from it)
+# reads the phase too.
+7F404514 RadarUpdate             # USA 7F2ED5A8: code 7F2ED5A8+0 -> 7F404514+0 (unique, same)

@@ -100,6 +100,10 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "crawl_shade") s.crawlShade = parseBool(value);
     else if (key == "controller_port") s.controllerPort = std::clamp(n, 1, 4);  // (R2_SET; never written)
     else if (key == "start_disc") s.startDisc = n == 2 ? 2 : 1;
+    else if (key == "language") {
+        for (int i = 0; i < kLanguageCount; i++)
+            if (value == kLanguageNames[i]) s.language = i;
+    }
     else if (key == "mantis_card") {
         for (int i = 0; i < kMantisCardCount; i++)
             if (value == kMantisCardNames[i]) s.mantisCard = i - 1;
@@ -280,11 +284,12 @@ std::string summary() {
     char b[4096];
     snprintf(b, sizeof b,
              "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d "
-             "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
+             "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d language=%s controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
              "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d mouse_raw=%d trigger_quick=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_account=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.fullCpuSpeed, s.hudEdges,
-             s.tileMenus, s.gameDither, s.crtGamma, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc, s.controllerPort,
+             s.tileMenus, s.gameDither, s.crtGamma, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc,
+             kLanguageNames[std::clamp(s.language, 0, kLanguageCount - 1)], s.controllerPort,
              kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
              s.fastDisc, s.invincible, s.passTorture, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
              s.customTextures,
@@ -372,6 +377,8 @@ bool save() {
     fprintf(f, "check_updates=%d\n", s.checkUpdates);
     fprintf(f, "# the disc the game starts from: 1 or 2 (2 when its image is found)\n");
     fprintf(f, "start_disc=%d\n", s.startDisc);
+    fprintf(f, "# the game's text and subtitles: game (the disc's own), english, french, german, italian, spanish or japanese\n");
+    fprintf(f, "language=%s\n", kLanguageNames[std::clamp(s.language, 0, kLanguageCount - 1)]);
     fprintf(f, "# Discord Rich Presence: your Discord profile shows where Snake is (through the Discord app on this PC)\n");
     fprintf(f, "discord_presence=%d\n", s.discordPresence);
     fprintf(f, "# auto (the system's speaker setup), stereo (Pro Logic II matrix-encoded), 5.1 or 7.1\n");

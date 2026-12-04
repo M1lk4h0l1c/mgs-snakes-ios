@@ -9,7 +9,7 @@
       "label": "Disc 1",
       "role": "disc",
       "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia", "gcz"] }],
-      "check": { "ids": ["GGSEA4"] }
+      "check": { "ids": ["GGSEA4", "GGSPA4", "GGSJA4"] }
     },
     {
       "id": "disc2",
@@ -17,7 +17,7 @@
       "role": "disc",
 
       "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia", "gcz"] }],
-      "check": { "ids": ["GGSEA4"] }
+      "check": { "ids": ["GGSEA4", "GGSPA4", "GGSJA4"] }
     }
   ],
   "prepare": {
@@ -48,6 +48,20 @@
         { "label": "Disc 2", "set": { "start_disc": "2" } }
       ],
       "defaults": { "start_disc": "1" }
+    },
+    {
+      "id": "language", "label": "Language", "group": "Game",
+      "help": "The language of the game's text and subtitles, from the next start. The voices are English. As on the disc: the release's own (USA and Europe English, Japan Japanese).",
+      "choices": [
+        { "label": "As on the disc", "set": { "language": "game" } },
+        { "label": "English", "set": { "language": "english" } },
+        { "label": "French", "set": { "language": "french" } },
+        { "label": "German", "set": { "language": "german" } },
+        { "label": "Italian", "set": { "language": "italian" } },
+        { "label": "Spanish", "set": { "language": "spanish" } },
+        { "label": "Japanese", "set": { "language": "japanese" } }
+      ],
+      "defaults": { "language": "game" }
     },
     {
       "id": "skip_logos", "label": "Skip intro logos", "group": "Game",

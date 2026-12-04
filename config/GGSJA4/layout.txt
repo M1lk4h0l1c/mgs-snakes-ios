@@ -1,0 +1,3 @@
+# Executable layout of GGSJA4 (Japan; config/GGSEA4/layout.txt explains the rel line). main.dol is
+# the USA one; the game module shared/mgso.rel is its own. The bss address: OSLink r4 at boot.
+rel shared/mgso.rel 7F008000 8054A180

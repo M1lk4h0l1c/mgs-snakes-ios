@@ -85,7 +85,7 @@ body:
     attributes:
       label: Before you send it
       options:
-        - label: I'm playing my own disc images of the USA release (GGSEA4, revision 0)
+        - label: I'm playing my own disc images of the game (USA GGSEA4, Europe GGSPA4 or Japan GGSJA4; revision 0)
           required: true
         - label: The log I attached is from the play session where the problem happened, not from a later start of Twin Snakes Recomp (I checked its date and time)
           required: true
