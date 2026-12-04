@@ -1016,6 +1016,11 @@ u32 s_scopeDraws = 0;
 // frame and only the first draws the mask: "the last pass" was always the second.
 u32 s_scopeSeenAt = 0;
 bool scopeRecently() { return s_scopeSeenAt && viRetraceCount() - s_scopeSeenAt <= 6; }
+// A mask over the view (the gas mask's goggles, ringKind 4 / 5): its pieces in the current pass, the
+// retrace a pass last drew its fading edge, and the edge's alpha (its solid pieces have the same)
+u32 s_maskDraws = 0, s_maskSeenAt = 0;
+u8 s_maskAlpha = 0;
+bool maskRecently() { return s_maskSeenAt && viRetraceCount() - s_maskSeenAt <= 6; }
 // The ring is drawn only in the crawl view: the retrace a bracket last held ring quads
 // (hle_game.cpp firstPersonAim: no Invert Y or gyro aiming while crawling)
 u32 s_ringDraws = 0;
@@ -1043,8 +1048,16 @@ u8 s_screenSpaceSent = 0;  // GX_AURORA_SET_SCREEN_SPACE_2D's mode last sent
 // inside the screen): kept too while a mask was drawn lately. The horizontal one lies within the
 // weapon window's description panel in 4:3 terms, and went to the edge with it whenever the panel
 // showed - on and off as the player went through the weapons (the user's recording, 2026-11-27).
+// The gas mask's goggles in first person (issue #37) are drawn in the same pass too: a full-width
+// tint (not black: laid out as usual, stretched), 73 black quads fading from alpha 170 at the
+// outside to 0 at the edge of each eye hole, and 75 solid black ones of alpha 170 filling the rest
+// of the 4:3 frame, those at the sides up to its left and right edges (x 0 / 8192). Laid out as HUD
+// pieces the goggles came apart into blocks with the scene showing between them (the reporter's
+// screenshot at 16:9; 21:9 here). Kept at their 4:3 shape like the scope's; the solid pieces'
+// corners on the frame's sides go out past the widest screen (pushMaskSides), so the dark sides
+// cover it as they cover the 4:3 frame.
 // 1: the crawl view's ring, 2: a scope's fading edge (or its crosshair), 3: a scope's solid
-// outside, 0: none.
+// outside, 4: a mask's fading edge, 5: a mask's solid piece, 0: none.
 int ringKind(const u8* p, u32 len) {
     if (s_vcdLo != 0x2200 || (s_vcdHi & 0xFFFF) != 1) return 0;
     if ((p[0] & 0xF8) == 0xA8 && be16(p + 1) == 2 && scopeRecently()) {
@@ -1074,7 +1087,28 @@ int ringKind(const u8* p, u32 len) {
             if (x < -256 || x > 8192 + 256 || y < -256 || y > 7168 + 256) return a[0] == 0xFF ? 3 : 2;
         }
     }
+    // a mask: its edge dark outside (the first two corners) and clear inside (the crawl view's ring is
+    // drawn the other way round), then solid pieces of the edge's alpha while one was drawn lately
+    if (a[2] == 0 && a[0] != 0) {
+        s_maskAlpha = a[0];
+        return 4;
+    }
+    if (a[0] == a[2] && a[0] == s_maskAlpha && maskRecently() && ((A >> 4) & 0x1F) == 0) return 5;
     return 0;
+}
+
+// A mask's solid piece (ringKind 5): its corners on the 4:3 frame's left or right edge moved out past
+// the widest screen (48:9: 4 times the frame's half width) - the dark sides reach the screen's edges;
+// the corners along the eye holes stay where they are.
+void pushMaskSides(u8* q) {
+    for (u32 i = 0; i < 4; i++) {
+        u8* v = q + 3 + i * 12;
+        const int x = s16(be16(v));
+        if (x > 16 && x < 8192 - 16) continue;
+        const int nx = x <= 16 ? -5 * 4096 : 7 * 4096;  // NDC -6 / +6
+        v[0] = u8(nx >> 8);
+        v[1] = u8(nx);
+    }
 }
 
 // A scope's solid quad (ringKind 3) with its corners past 1.5 of the frame (the lens's own edge
@@ -1734,9 +1768,10 @@ void onCommand(const u8* p, u32 len) {
             return;
         const int ring = s_dropWindow || s_screenSpaceAllWindow ? ringKind(p, len) : 0;
         s_ringDraw = ring == 1;
-        s_scopeDraw = ring >= 2;
+        s_scopeDraw = ring >= 2;  // (kept at 4:3: a scope's and a mask's pieces)
         if (s_ringDraw) s_ringDraws++;
-        if (s_scopeDraw) s_scopeDraws++;
+        if (ring == 2 || ring == 3) s_scopeDraws++;
+        if (ring == 4 || ring == 5) s_maskDraws++;
         if (s_ringDraw && s_dropWindow) return;  // (hle_OverlayDraw: the crawl view's ring left out)
         if (s_seamPending && !isTileDraw()) seamBlend();  // the background is complete
         screenSpace2D();
@@ -1751,10 +1786,11 @@ void onCommand(const u8* p, u32 len) {
             fifo::write_u8(0x61);
             fifo::write_u32(0x650003FFu);
         }
-        if (ring == 3) {
+        if (ring == 3 || ring == 5) {
             u8 q[3 + 4 * 12];
             memcpy(q, p, sizeof q);
-            pushScopeOuter(q);
+            if (ring == 3) pushScopeOuter(q);
+            else pushMaskSides(q);
             fifo::write_data(q, sizeof q);
         } else {
             fifo::write_data(p, len);
@@ -1833,7 +1869,12 @@ void onCommand(const u8* p, u32 len) {
                     if (logs < 3 && ++logs) logf("gfx", "scope mask: %u draws (kept round at 4:3)", s_scopeDraws);
                 }
                 if (s_scopeDraws) s_scopeSeenAt = std::max(viRetraceCount(), 1u);
-                s_ringDraws = s_scopeDraws = 0;
+                if (s_maskDraws) {
+                    static int logs = 0;
+                    if (logs < 3 && ++logs) logf("gfx", "view mask: %u draws (kept at 4:3, its sides to the screen's edges)", s_maskDraws);
+                    s_maskSeenAt = std::max(viRetraceCount(), 1u);
+                }
+                s_ringDraws = s_scopeDraws = s_maskDraws = 0;
             }
             return;
         }

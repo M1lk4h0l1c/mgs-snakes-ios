@@ -148,6 +148,18 @@ bool discSetSecond(const std::string& path);             // disc 2 as the player
 // disc 2 for this disc 1: the one chosen (setting disc2_path, any folder), else next to disc 1, else
 // in the usual folders; "" if none. *note: why the one chosen before cannot be used.
 std::string discFindSecondFor(const std::string& first, std::string* note = nullptr);
+#ifdef __ANDROID__
+// Android (main.cpp): disc images are documents from the system's picker, read through descriptors
+// ("fd:<n>" paths, which last one run). pickDocument shows the picker and waits for the choice (call
+// it off the render thread): the document's address, "" if canceled. openDocument: that document as
+// a disc path, "" if it cannot be opened. rememberDisc: the document is that disc (0 = disc 1) from
+// the next start on (its permission kept).
+namespace android {
+std::string pickDocument();
+std::string openDocument(const std::string& uri);
+void rememberDisc(int number, const std::string& uri);
+}  // namespace android
+#endif
 void diWantDisc(int number);  // hw.cpp: the game asked for this disc (hle_game.cpp, DVDChangeDiskAsync)
 void diDiscChosen();          // hw.cpp: disc 2 chosen while the game waits for it: change it now
 void hwInit();
@@ -169,6 +181,9 @@ bool gameInPlay();                            // hle_game.cpp: a stage the playe
 bool codecOpen();                             // hle_game.cpp: the codec is on screen (in play)
 bool gameInTitle();                           // hle_game.cpp: the title stage (the title screen and its menus)
 bool firstPersonAim();                        // hle_game.cpp: in play, the view is Snake's own (not the crawl view)
+// hle_game.cpp: turn the first-person view by this much at the game's next pad update (view units, 4096
+// a turn; positive yaw turns left, positive pitch looks down): raw mouse look
+void firstPersonTurn(float yaw, float pitch);
 bool gamePaused();                            // hle_game.cpp: the pause screen is up (HudWindowFlags 0x40000)
 // hle_game.cpp: in play, the item window is open (-1, at the left), the weapon window (1, right), 0 neither;
 // *opening: that window is still opening (the usual HUD drawn with it)

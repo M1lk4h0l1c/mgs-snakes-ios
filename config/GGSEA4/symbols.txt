@@ -87,7 +87,7 @@
 7F2E43A4 OverlayDraw             # the crawl ring: 2 x 32 black quads, alpha 160 inside, 255 outside, orthographic in GS units
 # First-person view (Z held, and the crawl view): found by memory diffs in the holding cells
 8055772C FirstPersonFlag         # (bss) u32: 1 in first-person view, 0 otherwise
-8055774C FirstPersonPitch        # (bss) s16, 4096 a turn: stick up makes it negative (looks up), stops near -600
+8055774C FirstPersonPitch        # (bss) s16, 4096 a turn: stick up makes it negative (looks up); the game keeps it within -800 (up) .. +640 (down)
 80556CB8 HudWindowFlags          # (bss) u32: 0x800 the usual HUD, 0x200 the item window open, 0x100 the weapon window (memory diffs, Tank Hangar)
 # Psycho Mantis reads the memory card (his actor, 0x710 bytes: the scan's results at +0x6F8 - [0] a
 # card, [1] this game's saves, [2] their files, [3..6] Melee / Sunshine / Wind Waker / Eternal Darkness
@@ -95,7 +95,8 @@
 # games, codes at 7F489CF0)
 7F0A41E4 TortureUpdate           # (object r3, every frame of Ocelot's torture): its life +0x5F2 -> the record's +0x11E
 7F04E08C MantisReadCard          # (actor r3, r4 0 at the first call): his lines on the results, then saves (record +0x15E) > 8 or not
-8055774E FirstPersonYaw          # (bss) s16: stick right lowers it; at most ~38 a frame (200 deg/s), linear in the clamped stick to ~58 of 72
+8055774E FirstPersonYaw          # (bss) s16: stick right lowers it; at most ~38 a frame (200 deg/s), linear in the clamped stick to ~58 of 72; runs free (not kept within a turn)
+7F292570 FirstPersonView         # (view object r3, every frame from 7F2B9354): pitch = 7F3C9D3C(pitch, obj+0xAE0); the yaw copies obj+0x62 (Snake's facing) - or, when 7F29011C(0, 8), 7F3C9D3C(yaw, obj+0xAE2)
 # The alert phase (the status record + 0x13E: 0 sneaking, 1 alert, 2 evasion, 3 caution), run every frame by
 # 7F17176C (r3 = the alert manager 805724C0, +0x20 the alert level: 1024 or more starts an alert). The radar's
 # update (its object's act function, registered at 7F2EE068) asks 7F2EBC94 for its mode - 4 (jammed) when

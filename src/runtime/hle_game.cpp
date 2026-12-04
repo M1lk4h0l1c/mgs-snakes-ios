@@ -474,6 +474,66 @@ void hle_RadarUpdate(Ctx& c) {
     if (rd16s(rec + kAlertPhase) == 0) wr16(rec + kAlertPhase, u16(phase));
 }
 
+// --- raw mouse look (issue #5) --------------------------------------------------------------------
+// input.cpp kbmApply, setting mouse_raw: the mouse's turn, in the game's view units (4096 a turn;
+// right lowers the yaw and up lowers the pitch, as the stick does), put straight into the
+// first-person view - no stick, so no top speed and no easing in. The view's update (FirstPersonView,
+// every frame) moves its pitch (FirstPersonPitch) and copies its yaw from Snake's facing (the view
+// object + 0x62; writing FirstPersonYaw itself was undone at once) - or, when 7F29011C(0, 8), turns a
+// yaw of its own; after each update the hook notes which, and the view object. The turn goes in at
+// the start of the next frame (the game's pad update, PADClampCircle): the game works out its targets
+// from the angles before the view's update, and a write just before that update moved the pitch at
+// most 38 a frame; at the retrace, where the input is polled, a write could fall between the game
+// reading an angle and writing it back. Measured in the hangar elevator: the pitch moves by exactly
+// the turn and stops at the game's range; Snake's facing moves by 88% of each frame's turn (50 a
+// frame gave 44, 100 gave 88: the game's own smoothing of his turn, not a cap), the view with it.
+// The game's own range for the pitch (the stick held up / down in the hangar elevator, 2026-12-03:
+// -800 up, +640 down; back to 0 when the view ends). The yaw runs free (-11,134 after 5 s of turning:
+// the game takes it modulo a turn), so it wraps as a halfword, as the game's own turning does.
+constexpr int kPitchUp = -800, kPitchDown = 640;
+constexpr u32 kViewFacing = 0x62;
+static float s_turnYaw = 0.f, s_turnPitch = 0.f;
+static u32 s_viewObj = 0;              // the first-person view's object, from its last update
+static bool s_viewYawIsFacing = true;  // its yaw copied Snake's facing in that update
+void firstPersonTurn(float yaw, float pitch) {
+    s_turnYaw += yaw;
+    s_turnPitch += pitch;
+}
+
+static void applyFirstPersonTurn() {
+    if (s_turnYaw == 0.f && s_turnPitch == 0.f) return;
+    static const u32 yawAddr = gameSym("FirstPersonYaw"), pitchAddr = gameSym("FirstPersonPitch");
+    const u32 obj = s_viewObj;
+    if (!yawAddr || !pitchAddr || !isMem1(obj) || !isMem1(obj + 0x100) || !firstPersonAim()) {
+        s_turnYaw = s_turnPitch = 0.f;
+        return;
+    }
+    const int dy = int(s_turnYaw), dp = int(s_turnPitch);  // (whole units; the rest waits)
+    s_turnYaw -= float(dy);
+    s_turnPitch -= float(dp);
+    const u32 yaw = s_viewYawIsFacing ? obj + kViewFacing : yawAddr;
+    if (dy) wr16(yaw, u16(int(s16(rd16(yaw))) + dy));
+    if (dp) wr16(pitchAddr, u16(s16(std::clamp(int(s16(rd16(pitchAddr))) + dp, kPitchUp, kPitchDown))));
+}
+
+void hle_FirstPersonView(Ctx& c) {
+    static const GuestFn orig = lookupOrig(gameSym("FirstPersonView"));
+    if (!orig) fatal("hle_FirstPersonView: FirstPersonView is not hooked at its symbols.txt address");
+    static const u32 yawAddr = gameSym("FirstPersonYaw");
+    const u32 obj = c.r[3];
+    orig(c);
+    if (!yawAddr || !isMem1(obj) || !isMem1(obj + 0x100)) return;
+    s_viewObj = obj;
+    const bool facing = rd16(yawAddr) == rd16(obj + kViewFacing);
+    if (facing != s_viewYawIsFacing) {
+        s_viewYawIsFacing = facing;
+        static int lines = 0;
+        if (lines++ < 10)
+            logf("input", "first-person view: its yaw %s (raw mouse look turns that)",
+                 facing ? "follows Snake's facing" : "is its own");
+    }
+}
+
 // --- Run on diagonals (issue #12) ------------------------------------------------------------
 // The game clamps each controller's sticks to circles (the SDK's PADClampCircle: the main stick to
 // 56 past a dead zone of 15) and its pad update (7F3CAA00) turns them into a PS2 pad's readings:
@@ -486,6 +546,7 @@ void hle_RadarUpdate(Ctx& c) {
 void hle_PADClampCircle(Ctx& c) {
     static const GuestFn orig = lookupOrig(gameSym("PADClampCircle"));
     if (!orig) fatal("hle_PADClampCircle: PADClampCircle is not hooked at its symbols.txt address");
+    applyFirstPersonTurn();  // (raw mouse look, above: at the start of the frame)
     const u32 status = c.r[3];
     orig(c);
     if (!settings::get().diagonalRun || !status) return;

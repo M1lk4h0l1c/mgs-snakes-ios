@@ -435,7 +435,9 @@ void checkWorker() {
     const std::string latest = tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
     std::string asset, assetUrl, sumsUrl;
     u64 assetSize = 0;
-#ifdef _WIN32
+#if defined(_WIN32) && defined(R2_COMPAT_BUILD)
+    const char* suffix = "-windows-x64-compat.zip";  // (built for CPUs without AVX2: stays that kind)
+#elif defined(_WIN32)
     const char* suffix = "-windows-x64.zip";
 #elif defined(__ANDROID__)
     const char* suffix = "-android-arm64.apk";
@@ -443,6 +445,8 @@ void checkWorker() {
     const char* suffix = "-macos-arm64.zip";
 #elif defined(__aarch64__)
     const char* suffix = "-aarch64.AppImage";
+#elif defined(R2_COMPAT_BUILD)
+    const char* suffix = "-x86_64-compat.AppImage";
 #else
     const char* suffix = "-x86_64.AppImage";
 #endif

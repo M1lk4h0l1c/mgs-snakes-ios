@@ -22,9 +22,19 @@ GxStats s_stats;
 GxSink s_sink = nullptr;
 void (*s_syncHook)() = nullptr;  // the renderer catches up (the CPU looks at the GP's progress)
 bool s_log = false;
+bool s_wrapLog = false;  // R2_FIFO_WRAP_LOG: CPU FIFO wraps, the FIFO switch's waits
 
 // --- PI (CPU side) FIFO ---
-u32 s_piBase = 0, s_piEnd = 0, s_piWp = 0;  // physical; wp bit 29 = wrap flag
+u32 s_piBase = 0, s_piEnd = 0, s_piWp = 0;  // physical; wp bit 26 = wrap flag
+// The write pointer's wrap flag: bit 26 (0x04000000), the bit the SDK strips when it reads the
+// pointer (GXGetFifoPtrs, GXSaveCPUFifo: & 0xFBFFFFFF) and tests in GXEndDisplayList (overflow).
+// It was bit 29 here: the SDK kept it, so after an odd number of wraps the CPU FIFO's write
+// pointer read back as 0xA0xxxxxx. The game's FIFO switch (8004DBCC, twice in every codec call)
+// waits until the GP's read pointer equals that write pointer: with the flag set it never did,
+// and unless another thread drew enough to wrap the FIFO again, the game hung there (issues #10,
+// #32: in a codec call, the game thread spinning in 8004DBCC).
+constexpr u32 s_piWrap = 0x04000000u;
+bool s_wrapTest = false;  // R2_FIFO_WRAP_TEST: the flag set when the FIFO switch starts waiting
 // --- CP (GPU side) FIFO ---
 u16 s_cpReg[0x40] = {};  // raw 16-bit registers 0x00..0x7E
 u32 s_cpBase = 0, s_cpEnd = 0, s_cpWp = 0, s_cpRp = 0, s_cpHi = 0, s_cpLo = 0, s_cpBp = 0;
@@ -284,6 +294,8 @@ void gxSetSink(GxSink sink) { s_sink = sink; }
 void gxSetSyncHook(void (*hook)()) { s_syncHook = hook; }
 void gxInit() {
     s_log = envFlag("R2_GX_LOG");
+    s_wrapLog = envFlag("R2_FIFO_WRAP_LOG");
+    s_wrapTest = envFlag("R2_FIFO_WRAP_TEST");
     if (const char* v = getenv("R2_FIFO_LOG")) s_cmdLog = atoi(v);
 }
 
@@ -303,10 +315,16 @@ void burst() {
     }
     memcpy(dst, s_gp, 32);
     u32 nwp = wp + 32;
-    u32 wrap = s_piWp & 0x20000000u;
+    u32 wrap = s_piWp & s_piWrap;
     if (nwp >= s_piEnd + 32) {  // past the end of the buffer: wrap
         nwp = s_piBase;
-        wrap ^= 0x20000000u;
+        wrap ^= s_piWrap;
+        static int n = 0, d = 0;
+        if (s_wrapLog && (s_cpCr & CR_LINK) && n++ < 400)
+            logf("fifo", "CPU FIFO wrapped (base %08X end %08X): wrap flag %d", s_piBase, s_piEnd, wrap ? 1 : 0);
+        // unlinked with a buffer of more than one block: a display list being recorded overflowed
+        if (s_wrapLog && !(s_cpCr & CR_LINK) && s_piEnd > s_piBase && d++ < 50)
+            logf("fifo", "display list buffer wrapped (base %08X end %08X): wrap flag %d", s_piBase, s_piEnd, wrap ? 1 : 0);
     }
     s_piWp = nwp | wrap;
     if (s_cpCr & CR_LINK) {  // linked: each burst also advances the GP's write pointer
@@ -360,7 +378,22 @@ u32 gxPiRead(u32 off) {
     switch (off) {
     case 0x0C: return s_piBase;
     case 0x10: return s_piEnd;
-    case 0x14: return s_piWp;
+    case 0x14:
+        if (s_wrapLog || s_wrapTest) {
+            const Ctx& c = curCtx();
+            const bool fifoSwitchWait = c.curFn == 0x800410FC && c.lr == 0x8004DC04;  // GXGetFifoPtrs from 8004DBCC
+            static bool forced = false;
+            if (s_wrapTest && fifoSwitchWait && !forced && !(s_piWp & s_piWrap)) {
+                forced = true;
+                s_piWp |= s_piWrap;
+                logf("fifo", "test: the CPU FIFO's wrap flag set as the FIFO switch starts waiting");
+            }
+            static int n = 0;
+            if (s_wrapLog && fifoSwitchWait && n++ < 300)
+                logf("fifo", "the FIFO switch reads the PI write pointer %08X (CP rp %08X wp %08X)", s_piWp, s_cpRp,
+                     s_cpWp);
+        }
+        return s_piWp;
     default: return 0;
     }
 }
@@ -377,7 +410,7 @@ void gxPiWrite(u32 off, u32 v) {
     // and the write pointer at the list; masked to 26 bits that end read as 0, "no FIFO", and
     // every burst of the list was dropped. (Dolphin keeps all bits of these registers.)
     case 0x10: s_piEnd = v & 0x07FFFFE0; break;
-    case 0x14: s_piWp = v & 0x23FFFFE0; break;
+    case 0x14: s_piWp = v & (0x03FFFFE0 | s_piWrap); break;
     case 0x18:  // FIFO reset: the write pointer goes back to the base
         if (v & 1) s_piWp = s_piBase;
         break;

@@ -80,6 +80,10 @@ struct Settings {
     // controller's stick click does it, as the Master Collection's L3 - 0 off, 1 L3, 2 R3, 3 either
     int lowerWeapon = 1;
     int mouseSpeed = 100;  // 25..400
+    // Raw mouse look (issue #5): the mouse turns the first-person view directly (hle_game.cpp), straight
+    // into the game's view angles, with no top speed. Off: through the game's stick (at most ~200
+    // degrees a second, a faster move caught up over the next frames).
+    bool mouseRaw = true;
     bool tileMenus = true;  // widescreen: menu backgrounds continue into the sides
     // The game's own dither: a screen-space texture blended over every frame, sized for 640x480;
     // above that it shows as a coarse grid (the Hoth sky). Off like Dolphin's "Disable Dithering" code.
@@ -189,6 +193,12 @@ struct Settings {
     // use the D-pad). On: each main stick goes from the circle to a square after the clamp, in the
     // same direction. Off: as on a GameCube.
     bool diagonalRun = true;
+    // Quick change on trigger taps (issue #35; input.cpp poll): in play the triggers' click (the
+    // GameCube L / R button) does not reach the game, only the pull. The game quick-changes the item /
+    // weapon on a short pull without the click and opens the window when the pull is held; the click
+    // opens the window at once, so a full or digital trigger could never quick-change. Off: as the
+    // GameCube controller (a full pull clicks).
+    bool triggerQuick = true;
     // Gyro aiming (gyro.cpp): turning and tilting the controller (the Steam Deck itself, a
     // DualSense, a Switch Pro Controller) turns the view in first person, on top of the stick. The
     // button is an SDL gamepad button name (misc3 is the Deck's left stick touch; "touch" a finger
