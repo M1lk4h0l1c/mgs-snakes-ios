@@ -249,6 +249,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/gfx/button_icons.cpp
     src/runtime/gfx/prompt_text.cpp
     src/runtime/gfx/hdr_layer.cpp
+    src/runtime/gfx/dlss.cpp
     src/runtime/input.cpp
     src/runtime/gyro.cpp
     src/runtime/settings.cpp
@@ -276,6 +277,23 @@ else()
     add_executable(mgs_snakes ${R2_RUNTIME_SOURCES})
 endif()
 target_include_directories(mgs_snakes PRIVATE src/runtime "${GEN_DIR}" extern/aurora/lib)
+# NVIDIA DLSS (src/runtime/gfx/dlss.cpp; Windows, Direct3D 12): NVIDIA's DLSS SDK (NVIDIA RTX SDKs
+# license: never committed) from R2_DLSS_SDK - include/, lib/nvsdk_ngx_d.lib, bin/nvngx_dlss.dll,
+# LICENSE.txt (tools/fetch_dlss.ps1 puts them in build/deps_src/dlss_sdk). nvngx_dlss.dll goes next to
+# the program. Without the SDK the build has no DLSS.
+if(WIN32)
+    set(R2_DLSS_SDK "${CMAKE_SOURCE_DIR}/build/deps_src/dlss_sdk" CACHE PATH "NVIDIA DLSS SDK files (include, lib, bin)")
+    if(EXISTS "${R2_DLSS_SDK}/include/nvsdk_ngx.h" AND EXISTS "${R2_DLSS_SDK}/lib/nvsdk_ngx_d.lib"
+       AND EXISTS "${R2_DLSS_SDK}/bin/nvngx_dlss.dll")
+        target_compile_definitions(mgs_snakes PRIVATE R2_DLSS=1)
+        target_include_directories(mgs_snakes PRIVATE "${R2_DLSS_SDK}/include")
+        target_link_libraries(mgs_snakes PRIVATE "${R2_DLSS_SDK}/lib/nvsdk_ngx_d.lib" d3d12 dxgi)
+        configure_file("${R2_DLSS_SDK}/bin/nvngx_dlss.dll" "${CMAKE_BINARY_DIR}/nvngx_dlss.dll" COPYONLY)
+        message(STATUS "DLSS: on (${R2_DLSS_SDK})")
+    else()
+        message(STATUS "DLSS: off (no NVIDIA DLSS SDK in ${R2_DLSS_SDK}: tools/fetch_dlss.ps1)")
+    endif()
+endif()
 # HDR on Vulkan (src/vk_hdr_layer): the port's own Vulkan layer, next to the program with its manifest
 # (main.cpp points the Vulkan loader at it). Linux (the Steam Deck too) and Windows (when Vulkan is
 # used); headers only: the Vulkan SDK on Windows, libvulkan-dev on Linux.

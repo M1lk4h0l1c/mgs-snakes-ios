@@ -11,6 +11,7 @@
 //   * palettes: TMEM TLUT loads are remembered and bound to Aurora TLUT slots at draw time
 //   * EFB copies: source rect, destination size/format/address; display copies end the frame
 // Display lists are inlined by the CP model (hw/gx_fifo.cpp), so CALL_DL never arrives here.
+#include "dlss.h"
 #include "../sysinfo.h"
 #include "gx_bridge.h"
 
@@ -2310,6 +2311,7 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     promptTextUpdate();    // the MGS2 layout's prompts (prompt_text.cpp)
     static const char* backends[] = {"auto", "D3D11", "D3D12", "Metal", "Vulkan", "OpenGL", "OpenGL ES", "WebGPU", "null"};
     logf("gfx", "Aurora up: %s backend, window %ux%u", backends[info.backend], info.windowSize.width, info.windowSize.height);
+    dlss::init();  // (NVIDIA DLSS: Windows, Direct3D 12)
     sysinfo::logDisplay();
     input::init(true);  // (before the launcher: the controllers drive it)
     // the launcher; also when there is no usable disc (it asks for one: setting off or not)
