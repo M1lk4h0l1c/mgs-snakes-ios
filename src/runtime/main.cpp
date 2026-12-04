@@ -102,8 +102,11 @@ void logf(const char* tag, const char* fmt, ...);
 
 // HDR on Vulkan (Linux, the Steam Deck; Windows when Vulkan is used): the port's own Vulkan layer
 // (src/vk_hdr_layer, its manifest tsr_hdr_layer.json next to the program) gives Dawn's swap chain
-// the HDR color space. The Vulkan loader is pointed at it before Dawn creates its instance:
-// VK_ADD_LAYER_PATH (the program's folder) and VK_INSTANCE_LAYERS. R2_NO_HDR_LAYER=1 leaves it out.
+// the HDR color space. The Vulkan loader is pointed at it before Dawn creates its instance, as an
+// implicit layer enabled by TSR_HDR_LAYER=1 in this process only (VK_ADD_IMPLICIT_LAYER_PATH: the
+// program's folder). Implicit, and found first: it has to sit above gamescope's WSI layer (also
+// implicit), which offers the HDR formats - as an explicit layer it sat below and never saw them.
+// R2_NO_HDR_LAYER=1 leaves it out.
 static void vkHdrLayerSetup() {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
     if (getenv("R2_NO_HDR_LAYER") && *getenv("R2_NO_HDR_LAYER") == '1') return;
@@ -130,8 +133,12 @@ static void vkHdrLayerSetup() {
         setenv(name, v.c_str(), 1);
 #endif
     };
-    append("VK_ADD_LAYER_PATH", d);
-    append("VK_INSTANCE_LAYERS", "VK_LAYER_TSR_hdr");
+    append("VK_ADD_IMPLICIT_LAYER_PATH", d);
+#ifdef _WIN32
+    _putenv_s("TSR_HDR_LAYER", "1");
+#else
+    setenv("TSR_HDR_LAYER", "1", 1);
+#endif
 #endif
 }
 

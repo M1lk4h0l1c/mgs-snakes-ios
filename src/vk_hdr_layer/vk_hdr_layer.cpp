@@ -1,6 +1,7 @@
 // VK_LAYER_TSR_hdr: a Vulkan layer of Twin Snakes Recomp's own, loaded only into the game (main.cpp
-// points the Vulkan loader at it with VK_ADD_LAYER_PATH / VK_INSTANCE_LAYERS). Dawn's Vulkan swap
-// chains always use the sRGB color space and Dawn has no setting for another, so for HDR output
+// points the Vulkan loader at it: an implicit layer enabled by TSR_HDR_LAYER=1, found before - so
+// above - gamescope's WSI layer). Dawn's Vulkan swap chains always use the sRGB color space and Dawn
+// has no setting for another, so for HDR output
 // (Linux, the Steam Deck's gamescope; Windows when Vulkan is used) this layer
 //   - turns on VK_EXT_swapchain_colorspace (the HDR color spaces) when the instance is created,
 //   - shows Dawn the HDR formats the surface offers - R16G16B16A16_SFLOAT with scRGB, A2B10G10R10
