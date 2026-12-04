@@ -22,7 +22,9 @@ on the launcher's disc page (type or paste a path, pick it in the file dialog, o
 built-in browser). Disc 2 next to disc 1 is found by itself. Or build it yourself (below): the
 build recompiles the game from your disc 1. The Windows zip is portable (everything of yours
 stays in its `user` folder) and brings the Visual C++ runtime with it; it needs a CPU with AVX2
-(Intel Haswell / AMD Ryzen or newer) and says so otherwise.
+(Intel Haswell / AMD Ryzen or newer) and says so otherwise. For older processors there is a
+**compat** download (`-windows-x64-compat.zip`, `-x86_64-compat.AppImage`), a little slower, which
+updates itself from the compat downloads.
 
 > Status: playable on Windows, Linux (also as an AppImage for the Steam Deck) and macOS, with
 > sound, widescreen and ultrawide, the port's menu, cheats, save states, texture packs, Discord
