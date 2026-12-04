@@ -314,6 +314,15 @@
       "defaults": { "mouse_raw": "1" }
     },
     {
+      "id": "trigger_quick", "label": "Quick change on taps", "group": "Controls",
+      "help": "On: a short pull of LT / RT takes the item / weapon off or puts it back on, a held pull opens the window. Off: as on the GameCube (a full pull clicks and opens the window at once).",
+      "choices": [
+        { "label": "On", "set": { "trigger_quick": "1" } },
+        { "label": "Off", "set": { "trigger_quick": "0" } }
+      ],
+      "defaults": { "trigger_quick": "1" }
+    },
+    {
       "id": "button_prompts", "label": "Button prompts", "group": "Controls",
       "help": "The buttons the game's prompts show. Automatic: PlayStation symbols with a PlayStation controller, Xbox buttons otherwise.",
       "choices": [

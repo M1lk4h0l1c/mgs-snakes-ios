@@ -1256,6 +1256,22 @@ void poll() {
         if (scripted & kCLeft) st[0].substickX = -127;
         if (scripted & kCRight) st[0].substickX = 127;
     }
+    // Quick change on trigger taps (setting trigger_quick): in play the triggers' click does not reach the
+    // game, only the pull - a short pull quick-changes the item / weapon and a held one opens the window,
+    // as a tap and a hold do in the Master Collection. Measured in the hangar (scripted, 6 retraces):
+    // the pull alone (LT 200) took the stealth item off and on again with no window; the click alone and
+    // pull + click (a digital trigger) only flashed the window. Leaning in first person (L / R) works the
+    // same with the pull alone. Not in the codec or on the pause screen (theirs, unchanged).
+    if (settings::get().triggerQuick && st[0].err == PAD_ERR_NONE && gameInPlay() && !codecOpen() && !gamePaused()) {
+        if (st[0].button & PAD_TRIGGER_L) {
+            st[0].button &= u16(~PAD_TRIGGER_L);
+            st[0].triggerLeft = std::max<u8>(st[0].triggerLeft, 200);  // (a click with no pull: a bound button)
+        }
+        if (st[0].button & PAD_TRIGGER_R) {
+            st[0].button &= u16(~PAD_TRIGGER_R);
+            st[0].triggerRight = std::max<u8>(st[0].triggerRight, 200);
+        }
+    }
     if (s_holdStart) {
         if (st[0].err != PAD_ERR_NONE) {
             st[0] = PADStatus{};
