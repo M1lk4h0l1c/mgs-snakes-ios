@@ -98,6 +98,42 @@ static std::string selfExe() {
 #endif
 
 namespace rt {
+void logf(const char* tag, const char* fmt, ...);
+
+// HDR on Vulkan (Linux, the Steam Deck; Windows when Vulkan is used): the port's own Vulkan layer
+// (src/vk_hdr_layer, its manifest tsr_hdr_layer.json next to the program) gives Dawn's swap chain
+// the HDR color space. The Vulkan loader is pointed at it before Dawn creates its instance:
+// VK_ADD_LAYER_PATH (the program's folder) and VK_INSTANCE_LAYERS. R2_NO_HDR_LAYER=1 leaves it out.
+static void vkHdrLayerSetup() {
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+    if (getenv("R2_NO_HDR_LAYER") && *getenv("R2_NO_HDR_LAYER") == '1') return;
+    namespace fs = std::filesystem;
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    const fs::path dir = fs::path(std::wstring(buf, n)).parent_path();
+    const char sep = ';';
+#else
+    const fs::path dir = fs::path(selfExe()).parent_path();
+    const char sep = ':';
+#endif
+    std::error_code ec;
+    if (!fs::exists(dir / "tsr_hdr_layer.json", ec)) return;
+    const std::u8string u8 = dir.u8string();
+    const std::string d(u8.begin(), u8.end());
+    const auto append = [&](const char* name, const std::string& value) {
+        const char* old = getenv(name);
+        const std::string v = old && *old ? std::string(old) + sep + value : value;
+#ifdef _WIN32
+        _putenv_s(name, v.c_str());
+#else
+        setenv(name, v.c_str(), 1);
+#endif
+    };
+    append("VK_ADD_LAYER_PATH", d);
+    append("VK_INSTANCE_LAYERS", "VK_LAYER_TSR_hdr");
+#endif
+}
 
 // --- logging ----------------------------------------------------------------------------
 static std::mutex s_logMu;
@@ -1480,6 +1516,7 @@ int main(int argc, char** argv) {
     ra::init(disc);  // RetroAchievements: logs in meanwhile, hashes the disc once it is known (if enabled)
     // the window first: its launcher asks for the disc if there is none (and the game boots after it)
     if (gfxOn) {
+        vkHdrLayerSetup();
         if (!gfx::init(argc, argv, disc, discNote) && disc.empty()) fatal("no window, and no disc image to start");
         ra::setDisc(disc);  // (the launcher's choice)
     } else {

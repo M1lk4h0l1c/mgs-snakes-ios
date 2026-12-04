@@ -241,7 +241,7 @@ void logDisplay() {
     SDL_GetWindowSize(w, &ww, &wh);
     SDL_GetWindowSizeInPixels(w, &pw, &ph);
     const bool full = SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN;
-    logf("display", "%s: %dx%d at %.2f Hz, scale %.2f, HDR %s at the display (the port renders SDR); %d display%s", name ? name : "?",
+    logf("display", "%s: %dx%d at %.2f Hz, scale %.2f, HDR %s at the display; %d display%s", name ? name : "?",
          m ? m->w : 0, m ? m->h : 0, m ? double(m->refresh_rate) : 0.0, double(SDL_GetWindowDisplayScale(w)), hdr ? "on" : "off",
          count, count == 1 ? "" : "s");
     logf("display", "window %dx%d (%dx%d pixels), %s", ww, wh, pw, ph, full ? "fullscreen" : "windowed");

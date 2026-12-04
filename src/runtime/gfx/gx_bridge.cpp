@@ -2205,6 +2205,12 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
         cfg.userPath = userPath.empty() ? cacheDir.c_str() : userPath.c_str();  // controller/keyboard bindings (input.json) too
     }
     cfg.desiredBackend = BACKEND_AUTO;
+    // R2_BACKEND=vulkan|d3d12|d3d11|metal (tests: Vulkan on Windows tries the Linux / Steam Deck HDR path)
+    if (const char* be = getenv("R2_BACKEND")) {
+        const std::string b = be;
+        cfg.desiredBackend = b == "vulkan" ? BACKEND_VULKAN : b == "d3d12" ? BACKEND_D3D12 : b == "d3d11" ? BACKEND_D3D11
+                             : b == "metal" ? BACKEND_METAL : BACKEND_AUTO;
+    }
     msaaCheckBegin();  // (a start with 4x MSAA that froze last time: off now)
     cfg.msaa = settings::get().msaa >= 4 ? 4 : 1;  // (WebGPU: 1 or 4 samples)
     cfg.vsync = false;  // the game paces itself on the emulated retrace

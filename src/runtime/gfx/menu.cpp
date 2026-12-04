@@ -16,6 +16,7 @@
 // DIN-style face) for type. The palette's names stayed from Red Two (kGold is the primary
 // green, kAmber the selection cyan, kHolo the secondary green) so its drawing code carries over.
 #include "gx_bridge.h"
+#include "hdr_layer.h"
 
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_events.h>
@@ -928,7 +929,8 @@ void triggerMeter() {
 }
 
 // a bar from lo to hi percent (steps of `step` from the controller / keys, any value by mouse)
-bool percentRow(const char* text, int& v, const char* help, int lo = 0, int hi = 100, int step = 5) {
+bool percentRow(const char* text, int& v, const char* help, int lo = 0, int hi = 100, int step = 5,
+                const char* format = "%d%%") {
     const bool sel = rowBegin(text, help);
     const float w = 380.f * s_ui, h = ImGui::GetFrameHeight();
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -958,7 +960,7 @@ bool percentRow(const char* text, int& v, const char* help, int lo = 0, int hi =
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, sel ? vec(kGold) : vec(kText));
-    ImGui::Text("%d%%", nv);
+    ImGui::Text(format, nv);
     ImGui::PopStyleColor();
     if (nv == v) return false;
     v = nv;
@@ -1327,6 +1329,143 @@ void pageGame(settings::Settings& s) {
         s_changed = true;
 }
 
+// --- HDR (Aurora patch 0060) -----------------------------------------------------------------------
+// Direct3D 12 (Windows): Aurora presents on a 16-bit float swap chain, which Windows shows as scRGB;
+// the display's HDR state from SDL's window properties (Windows' "Use HDR" on the display showing
+// the window, the brightness it gives SDR content, how far above that it goes).
+// Vulkan (Linux, the Steam Deck's gamescope; Windows if Vulkan is used): Dawn makes its swap chains in
+// the sRGB color space, so the port's own Vulkan layer (hdr_layer.h, src/vk_hdr_layer) shows Dawn the
+// HDR formats the surface offers and gives the swap chain the HDR color space: scRGB if offered, else
+// HDR10 (a 10-bit swap chain, PQ in BT.2020). There the display counts as in HDR mode when its
+// surface offers an HDR color space (Windows: and SDL says so); without SDL's brightness figures
+// paper white is 203 nits (BT.2408's reference white) and the peak 1000.
+// Read twice a second. HDR output while the setting is on and the display is in HDR mode.
+struct HdrDisplay {
+    bool on = false;
+    float paper = 200.f, peak = 1000.f;  // nits: SDR content's white there, the display's peak (at most 1000)
+    int encoding = 0;                    // 0 scRGB, 1 HDR10
+};
+HdrDisplay s_hdrDisplay;
+bool s_hdrRead = false;
+
+bool hdrVulkan() { return aurora_get_backend() == BACKEND_VULKAN; }
+
+bool hdrSupportedHere() {
+#ifdef _WIN32
+    if (aurora_get_backend() == BACKEND_D3D12) return true;
+#endif
+    return hdrVulkan() && hdrlayer::loaded() && hdrlayer::colorspaceExtension();
+}
+
+void hdrReadDisplay() {
+    SDL_Window* w = aurora_get_window();
+    if (!w) return;
+    const SDL_PropertiesID p = SDL_GetWindowProperties(w);
+    HdrDisplay d;
+    const bool sdlHdr = SDL_GetBooleanProperty(p, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
+    const float white = SDL_GetFloatProperty(p, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1.f);
+    const float headroom = SDL_GetFloatProperty(p, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.f);
+    const int caps = hdrVulkan() ? hdrlayer::caps() : 0;
+    if (hdrVulkan()) {
+        d.encoding = (caps & 1) ? 0 : 1;
+        if ((caps & 2) && getenv("R2_HDR10") && *getenv("R2_HDR10") == '1') d.encoding = 1;  // (tests: HDR10 where scRGB is offered too)
+#ifdef _WIN32
+        d.on = sdlHdr && caps != 0;  // (Windows' Vulkan drivers offer HDR formats in SDR mode too)
+#else
+        d.on = caps != 0;  // (gamescope and Wayland compositors offer HDR color spaces only in HDR mode)
+#endif
+    } else {
+        d.on = sdlHdr;
+    }
+    if (sdlHdr) {
+        d.paper = std::clamp(white * 80.f, 80.f, 500.f);
+        d.peak = std::clamp(white * std::max(headroom, 1.f) * 80.f, d.paper, 1000.f);
+    } else {
+        d.paper = 203.f;
+        d.peak = 1000.f;
+    }
+    if (!s_hdrRead || d.on != s_hdrDisplay.on || d.encoding != s_hdrDisplay.encoding ||
+        std::fabs(d.paper - s_hdrDisplay.paper) > 1.f || std::fabs(d.peak - s_hdrDisplay.peak) > 1.f) {
+        if (hdrVulkan())
+            logf("display", "the display is %s (Vulkan: the surface offers %s%s; SDL: HDR %s, SDR white %.0f nits, peak %.0f nits)",
+                 d.on ? "in HDR mode" : "in SDR mode",
+                 caps == 3 ? "scRGB and HDR10" : caps == 1 ? "scRGB" : caps == 2 ? "HDR10" : "no HDR color space",
+                 !hdrlayer::loaded() ? ", the port's HDR layer is not loaded"
+                 : !hdrlayer::colorspaceExtension() ? ", no VK_EXT_swapchain_colorspace" : "",
+                 sdlHdr ? "on" : "off", white * 80.f, white * std::max(headroom, 1.f) * 80.f);
+        else
+            logf("display", "the display is %s (SDR white %.0f nits, peak %.0f nits%s)", d.on ? "in HDR mode" : "in SDR mode",
+                 white * 80.f, white * std::max(headroom, 1.f) * 80.f, hdrSupportedHere() ? "" : "; no HDR output on this system");
+    }
+    s_hdrDisplay = d;
+    s_hdrRead = true;
+}
+
+int hdrPeakNits() {
+    const settings::Settings& s = settings::get();
+    return s.hdrPeak > 0 ? s.hdrPeak : int(std::lround(s_hdrDisplay.peak));
+}
+int hdrPaperNits() {
+    const settings::Settings& s = settings::get();
+    return s.hdrPaper > 0 ? s.hdrPaper : int(std::lround(s_hdrDisplay.paper));
+}
+
+void hdrTick() {
+    static u64 lastMs = 0;
+    const u64 now = SDL_GetTicks();
+    if (!s_hdrRead || now - lastMs >= 500) {
+        lastMs = now;
+        hdrReadDisplay();
+    }
+    const settings::Settings& s = settings::get();
+    const bool want = s.hdr && s_hdrDisplay.on && hdrSupportedHere();
+    const int enc = hdrVulkan() ? s_hdrDisplay.encoding : 0;
+    const int peak = hdrPeakNits(), paper = std::min(hdrPaperNits(), peak);
+    static bool lastWant = false;
+    static int lastPeak = -1, lastPaper = -1;
+    if (want != lastWant || peak != lastPeak || paper != lastPaper) {
+        if (want != lastWant || lastPeak < 0)
+            logf("display", "HDR output %s%s", want ? "on" : "off",
+                 want ? "" : !s.hdr ? " (the setting)" : !hdrSupportedHere() ? " (not on this system)" : " (the display is in SDR mode)");
+        if (want) logf("display", "HDR: highlights %d nits, paper white %d nits", peak, paper);
+        lastWant = want;
+        lastPeak = peak;
+        lastPaper = paper;
+    }
+    // The title and its menus (3D snakes behind white text) stay at paper white: expanded, the
+    // menu's white text went above it (545 nits at 1280x960 with paper white 280). Elsewhere frames
+    // all in 2D (the codec, the logos) are left at paper white by Aurora.
+    const int applied = gameInTitle() ? paper : peak;
+    static bool appliedWant = false;
+    static int appliedPeak = -1, appliedPaper = -1, appliedEnc = -1;
+    if (want != appliedWant || applied != appliedPeak || paper != appliedPaper || enc != appliedEnc) {
+        if (hdrVulkan()) hdrlayer::setMode(want ? (enc == 0 ? 1 : 2) : 0);  // (before Aurora makes the swap chain)
+        AuroraSetHdrEncoding(enc);
+        AuroraSetHdr(want, float(paper), float(applied));
+        appliedWant = want;
+        appliedPeak = applied;
+        appliedPaper = paper;
+        appliedEnc = enc;
+    }
+    // what Aurora presents (the surface may not take the HDR format), and on Vulkan the color space the
+    // swap chain got
+    static int lastActive = -1, lastUsed = -1;
+    const int active = AuroraHdrActive(), used = hdrVulkan() ? hdrlayer::used() : -1;
+    if (active != lastActive || (hdrVulkan() && active && used != lastUsed)) {
+        if (lastActive >= 0 || active) {
+            if (!active)
+                logf("display", "presenting in SDR");
+            else if (!hdrVulkan())
+                logf("display", "presenting in HDR (16-bit float swap chain, scRGB)");
+            else
+                logf("display", "presenting in HDR (Vulkan: %s swap chain, color space %s)", enc == 0 ? "16-bit float" : "10-bit",
+                     used == 1 ? "scRGB" : used == 2 ? "HDR10 (PQ)" : "sRGB - the layer did not change it");
+        }
+        lastActive = active;
+        lastUsed = used;
+    }
+}
+
 void pageDisplay(settings::Settings& s) {
     heading("SCREEN");
     {
@@ -1383,6 +1522,44 @@ void pageDisplay(settings::Settings& s) {
                    0, 200, 5)) {
         AuroraSetColorCorrection(float(s.crtGamma) / 100.f);  // (live while the bar moves)
         s_changed = true;
+    }
+    {
+        const bool here = hdrSupportedHere(), on = s_hdrDisplay.on;
+        const char* help =
+            !here ? "Brighter highlights on an HDR display. Not available here: Windows (Direct3D 12) or Vulkan with the "
+                    "port's HDR layer (Linux, the Steam Deck) only."
+            : !on ? "Brighter highlights on an HDR display. Turn on HDR for the display showing the game first (Windows: "
+                    "Use HDR in the display settings; Steam Deck: HDR in the display settings, with an HDR TV or OLED screen)."
+                  : "Lights, glows and bright sky go above the picture's white on your HDR display; the rest looks as "
+                    "in SDR.";
+        if (toggleRow("HDR", s.hdr, help)) s_changed = true;
+        if (s.hdr && here && on) {
+            int peak = hdrPeakNits(), paper = hdrPaperNits();
+            if (percentRow("HDR highlights", peak,
+                           "How bright the brightest lights and glows get, in nits. Default: the display's peak (up to 1000).",
+                           400, 4000, 50, "%d NITS")) {
+                s.hdrPeak = peak;
+                s_changed = true;
+            }
+            if (percentRow("HDR paper white", paper,
+                           "The picture's white and these menus, in nits. Default: the brightness Windows gives SDR content "
+                           "on this display.",
+                           80, 500, 10, "%d NITS")) {
+                s.hdrPaper = paper;
+                s_changed = true;
+            }
+            if (s.hdrPeak > 0 || s.hdrPaper > 0) {
+                char resetHelp[200];
+                snprintf(resetHelp, sizeof resetHelp,
+                         "Back to the defaults: highlights at %d nits (the display's peak, up to 1000), paper white at "
+                         "%d nits (Windows' SDR brightness).",
+                         int(std::lround(s_hdrDisplay.peak)), int(std::lround(s_hdrDisplay.paper)));
+                if (buttonRow("Reset HDR", "DEFAULTS", resetHelp)) {
+                    s.hdrPeak = s.hdrPaper = 0;
+                    s_changed = true;
+                }
+            }
+        }
     }
     if (toggleRow("Dither pattern", s.gameDither,
                   "The game blends a dither pattern over the picture, made for the GameCube's 640x480. At higher "
@@ -3562,6 +3739,7 @@ bool launcherFrame() {
     if (!ctx || !ctx->WithinFrameScope) return false;
     modsPoll();
     updatePoll();
+    hdrTick();  // (the launcher in HDR too)
     const float t = float(double(SDL_GetTicks()) / 1000.0);
     drawMenu(settings::get(), t);
     if (s_open) bindSelfTest();
@@ -3872,6 +4050,7 @@ void menuDraw() {
     settings::Settings& s = settings::get();
     modsPoll();
     updatePoll();
+    hdrTick();
     // button prompts follow the bindings (a controller connected, a rebind): checked twice a second
     {
         static u64 lastIconsTb = 0;

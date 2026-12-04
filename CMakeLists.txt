@@ -248,6 +248,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/gfx/tex_dump.cpp
     src/runtime/gfx/button_icons.cpp
     src/runtime/gfx/prompt_text.cpp
+    src/runtime/gfx/hdr_layer.cpp
     src/runtime/input.cpp
     src/runtime/gyro.cpp
     src/runtime/settings.cpp
@@ -275,6 +276,30 @@ else()
     add_executable(mgs_snakes ${R2_RUNTIME_SOURCES})
 endif()
 target_include_directories(mgs_snakes PRIVATE src/runtime "${GEN_DIR}" extern/aurora/lib)
+# HDR on Vulkan (src/vk_hdr_layer): the port's own Vulkan layer, next to the program with its manifest
+# (main.cpp points the Vulkan loader at it). Linux (the Steam Deck too) and Windows (when Vulkan is
+# used); headers only: the Vulkan SDK on Windows, libvulkan-dev on Linux.
+if(WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID))
+    find_path(R2_VULKAN_INCLUDE vulkan/vk_layer.h
+        HINTS "$ENV{VULKAN_SDK}/Include" "$ENV{VULKAN_SDK}/include" /usr/include /usr/local/include)
+    if(R2_VULKAN_INCLUDE)
+        add_library(tsr_hdr_layer SHARED src/vk_hdr_layer/vk_hdr_layer.cpp)
+        target_include_directories(tsr_hdr_layer PRIVATE "${R2_VULKAN_INCLUDE}")
+        target_compile_features(tsr_hdr_layer PRIVATE cxx_std_17)
+        set_target_properties(tsr_hdr_layer PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+            CXX_VISIBILITY_PRESET hidden)
+        if(WIN32)
+            set(R2_HDR_LAYER_LIB ".\\\\tsr_hdr_layer.dll")
+        else()
+            set(R2_HDR_LAYER_LIB "./libtsr_hdr_layer.so")
+        endif()
+        configure_file(src/vk_hdr_layer/tsr_hdr_layer.json.in "${CMAKE_BINARY_DIR}/tsr_hdr_layer.json" @ONLY)
+        add_dependencies(mgs_snakes tsr_hdr_layer)
+    else()
+        message(STATUS "No Vulkan headers (vulkan/vk_layer.h): no HDR on Vulkan")
+    endif()
+endif()
 # The build's git commit for the session log (tools/build_info.cmake, every build; rewritten only
 # when it changed)
 set(R2_BUILD_INFO_DIR "${CMAKE_BINARY_DIR}/build_info")

@@ -136,6 +136,11 @@ struct Settings {
     // The disc the game starts from (main.cpp): 1, or 2 when its image is found (else disc 1). Either
     // way the game asks for the other disc when it needs it and the port puts it in by itself.
     int startDisc = 1;
+    // HDR output (menu.cpp hdrTick, Aurora patch 0060; Windows, a display in HDR mode): the picture's
+    // highlights expanded toward hdrPeak nits (0: the display's peak, at most 1000), its white and
+    // the menus at hdrPaper nits (0: the brightness Windows gives SDR content on that display)
+    bool hdr = false;
+    int hdrPeak = 0, hdrPaper = 0;
     // The language of the game's text and subtitles (kLanguageNames index; 0 = the disc's own): the
     // game picks it at start, so a change applies from the next start. Voices stay English (Japan:
     // as on its disc).

@@ -1,0 +1,571 @@
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -238,6 +238,26 @@ void AuroraSetLetterboxFill(bool fill);
+  */
+ void AuroraSetColorCorrection(float strength);
+ 
++/**
++ * HDR output: frames are presented on a 16-bit float surface (on Windows shown as scRGB, linear
++ * BT.709 with 1.0 = 80 nits), the game's picture with its white at paperWhiteNits and its
++ * highlights expanded toward peakNits (frames that draw no 3D scene - menus, all-2D screens - stay
++ * at paper white), the ImGui interface at paper white. Only while the surface offers that format;
++ * the caller turns it on only on a display in HDR mode. Off: SDR as before.
++ */
++void AuroraSetHdr(bool enabled, float paperWhiteNits, float peakNits);
++
++/**
++ * How HDR frames are sent: 0 scRGB (a 16-bit float surface; Direct3D 12, or Vulkan with the
++ * extended linear sRGB color space), 1 HDR10 (a 10-bit surface, PQ-encoded BT.2020; Vulkan with
++ * the HDR10 color space). On Vulkan something must give the swap chain that color space: Dawn
++ * creates it as sRGB (Twin Snakes Recomp has a layer for it).
++ */
++void AuroraSetHdrEncoding(int encoding);
++
++/** 1 while frames are presented in HDR (the surface took the HDR format), 0 otherwise. */
++int AuroraHdrActive(void);
++
+ /**
+  * The VI's horizontal scaler: a composed XFB is presented this much wider than its pixels
+  * (the display width over the frame buffer's, e.g. 640 / 512 = 1.25 for a game that renders
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -11,6 +11,7 @@
+ #include "../../gx/fifo.hpp"
+ #include "../../gx/readback.hpp"
+ #include "../../gx/uber.hpp"
++#include "../../webgpu/gpu.hpp"
+ 
+ static void GXWriteString(const char* label) {
+   auto length = strlen(label);
+@@ -55,6 +56,21 @@ void AuroraSetColorCorrection(float strength) {
+   g_gxState.colorCorrection = std::isfinite(strength) ? std::clamp(strength, 0.f, 2.f) : 0.f;
+ }
+ 
++void AuroraSetHdr(bool enabled, float paperWhiteNits, float peakNits) {
++  auto& h = aurora::webgpu::g_hdr;
++  const float paper = std::isfinite(paperWhiteNits) ? std::clamp(paperWhiteNits, 40.f, 1000.f) : 200.f;
++  const float peak = std::isfinite(peakNits) ? std::clamp(peakNits, paper, 10000.f) : 1000.f;
++  h.paper.store(paper, std::memory_order_release);
++  h.peak.store(peak, std::memory_order_release);
++  h.enabled.store(enabled, std::memory_order_release);
++}
++
++void AuroraSetHdrEncoding(int encoding) {
++  aurora::webgpu::g_hdr.encoding.store(encoding == 1 ? 1 : 0, std::memory_order_release);
++}
++
++int AuroraHdrActive(void) { return aurora::webgpu::g_hdr.active.load(std::memory_order_acquire) ? 1 : 0; }
++
+ void AuroraSetXfbScaleX(float scale) {
+   aurora::gx::fifo::drain();
+   g_gxState.xfbScaleX = std::isfinite(scale) && scale > 0.f ? scale : 1.f;
+--- a/lib/gfx/present_target.cpp
++++ b/lib/gfx/present_target.cpp
+@@ -13,6 +13,8 @@
+ #include <array>
+ #include <atomic>
+ #include <cmath>
++#include <cstdio>
++#include <cstdlib>
+ #include <functional>
+ #include <mutex>
+ #include <ranges>
+@@ -87,6 +89,341 @@ bool supports(const present::TargetState& target, wgpu::TextureFormat format) {
+   return std::ranges::find(target.formats, format) != target.formats.end();
+ }
+ 
++// --- HDR output (AuroraSetHdr) -------------------------------------------------------------------
++// The primary target takes a 16-bit float format (Windows shows it as scRGB: linear BT.709, 1.0 =
++// 80 nits), or with the HDR10 encoding a 10-bit one written PQ-encoded in BT.2020 (Vulkan: whatever
++// gives the swap chain its HDR color space - Dawn creates it as sRGB). The game's picture, drawn and resampled in SDR as always, is decoded (gamma 2.2: SDR
++// content was made for such displays), its highlights expanded toward the peak (luminance above
++// 75% of SDR white rises smoothly to peak / paper white at SDR white, moving halfway toward white
++// as it rises, as msr2ds does) and scaled to paper white. The ImGui interface is drawn into a layer
++// of its own (color premultiplied by coverage) and put over the picture at paper white; under it
++// the picture is not expanded (a see-through backdrop darkens it as in SDR). Frames without the 3D
++// scene (menus, the codec: all 2D) are not expanded.
++// AURORA_HDR_DUMP=<folder> (tests): every AURORA_HDR_DUMP_EVERY-th HDR frame (default 600, at
++// most 20 files) is also drawn into a float texture and written as hdr_<n>.bin: "HDR1", width,
++// height (u32), then RGBA half floats (scRGB) row by row.
++constexpr const char* kHdrShader = R"""(
++@group(0) @binding(0) var game_sampler: sampler;
++@group(0) @binding(1) var game_texture: texture_2d<f32>;
++@group(0) @binding(2) var ui_texture: texture_2d<f32>;
++struct Params {
++    rect: vec4<f32>,   // the picture's viewport (pixels)
++    hdr: vec4<f32>,    // x paper white / 80, y peak / paper white, z the knee, w how far highlights move toward white
++    flags: vec4<f32>,  // x 1: the frame drew the 3D scene, y 1: HDR10 (PQ, BT.2020) instead of scRGB
++};
++@group(0) @binding(3) var<uniform> params: Params;
++
++var<private> pos: array<vec2<f32>, 3> = array<vec2<f32>, 3>(vec2(-1.0, 1.0), vec2(-1.0, -3.0), vec2(3.0, 1.0));
++
++@vertex
++fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
++    return vec4<f32>(pos[i], 0.0, 1.0);
++}
++
++fn to_linear(c: vec3<f32>) -> vec3<f32> { return pow(max(c, vec3(0.0)), vec3(2.2)); }
++
++// SMPTE ST 2084 (PQ) of absolute luminance
++fn pq(nits: vec3<f32>) -> vec3<f32> {
++    let y = pow(clamp(nits / 10000.0, vec3(0.0), vec3(1.0)), vec3(0.1593017578125));
++    return pow((vec3(0.8359375) + 18.8515625 * y) / (vec3(1.0) + 18.6875 * y), vec3(78.84375));
++}
++
++fn expand(c: vec3<f32>) -> vec3<f32> {
++    let r = params.hdr.y;
++    let k = params.hdr.z;
++    let y = dot(c, vec3(0.2126, 0.7152, 0.0722));
++    if (y <= k || r <= 1.0) {
++        return c;
++    }
++    let t = min((y - k) / (1.0 - k), 1.0);
++    let y2 = y + (r - 1.0) * t * t;
++    return mix(c * (y2 / y), vec3(y2), params.hdr.w * t);
++}
++
++@fragment
++fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
++    let u = textureLoad(ui_texture, vec2<i32>(fragPos.xy), 0);
++    let uv = (fragPos.xy - params.rect.xy) / params.rect.zw;
++    let inside = all(uv >= vec2(0.0)) && all(uv <= vec2(1.0));
++    let g = textureSampleLevel(game_texture, game_sampler, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb *
++            select(0.0, 1.0, inside);
++    let lin = to_linear(g);
++    var e = lin;
++    if (params.flags.x > 0.5) {
++        e = expand(lin);
++    }
++    let game = mix(e, lin, smoothstep(0.0, 0.25, u.a)) * params.hdr.x;
++    var ui = vec3(0.0);
++    if (u.a > 0.0) {
++        ui = to_linear(u.rgb / u.a) * params.hdr.x;
++    }
++    let scrgb = game * (1.0 - u.a) + ui * u.a;
++    if (params.flags.y > 0.5) {
++        // columns: BT.709 R, G, B in BT.2020
++        let to2020 = mat3x3<f32>(vec3(0.6274, 0.0691, 0.0164), vec3(0.3293, 0.9195, 0.0880), vec3(0.0433, 0.0114, 0.8956));
++        return vec4(pq(to2020 * (scrgb * 80.0)), 1.0);
++    }
++    return vec4(scrgb, 1.0);
++}
++)""";
++
++struct HdrUniform {
++  float rect[4];
++  float hdr[4];
++  float flags[4];
++};
++
++struct HdrResources {
++  wgpu::RenderPipeline pipeline;     // scRGB (RGBA16Float); also the dumps (AURORA_HDR_DUMP: always scRGB)
++  wgpu::RenderPipeline pipelinePq;   // HDR10 (RGB10A2Unorm)
++  wgpu::BindGroupLayout layout;
++  wgpu::Buffer uniform, dumpUniform;
++  wgpu::Texture ui;
++  wgpu::TextureView uiView;
++  uint32_t uiWidth = 0, uiHeight = 0;
++  uint64_t frames = 0;
++  int dumps = 0;
++};
++HdrResources g_hdrRes;
++
++wgpu::RenderPipeline make_hdr_pipeline(const wgpu::ShaderModule& module, const wgpu::PipelineLayout& layout,
++                                       wgpu::TextureFormat format) {
++  const wgpu::ColorTargetState target{
++      .format = format,
++      .writeMask = wgpu::ColorWriteMask::All,
++  };
++  const wgpu::FragmentState fragment{
++      .module = module,
++      .entryPoint = "fs_main",
++      .targetCount = 1,
++      .targets = &target,
++  };
++  const wgpu::RenderPipelineDescriptor desc{
++      .label = "HDR present pipeline",
++      .layout = layout,
++      .vertex = wgpu::VertexState{.module = module, .entryPoint = "vs_main"},
++      .primitive = wgpu::PrimitiveState{.topology = wgpu::PrimitiveTopology::TriangleList},
++      .multisample = wgpu::MultisampleState{.count = 1, .mask = UINT32_MAX},
++      .fragment = &fragment,
++  };
++  return webgpu::g_device.CreateRenderPipeline(&desc);
++}
++
++void hdr_init() {
++  auto& r = g_hdrRes;
++  if (r.pipeline) {
++    return;
++  }
++  wgpu::ShaderSourceWGSL source{};
++  source.code = kHdrShader;
++  const wgpu::ShaderModuleDescriptor moduleDesc{.nextInChain = &source, .label = "HDR present module"};
++  const auto module = webgpu::g_device.CreateShaderModule(&moduleDesc);
++  const std::array entries{
++      wgpu::BindGroupLayoutEntry{
++          .binding = 0,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .sampler = wgpu::SamplerBindingLayout{.type = wgpu::SamplerBindingType::Filtering},
++      },
++      wgpu::BindGroupLayoutEntry{
++          .binding = 1,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .texture = wgpu::TextureBindingLayout{.sampleType = wgpu::TextureSampleType::Float,
++                                                .viewDimension = wgpu::TextureViewDimension::e2D},
++      },
++      wgpu::BindGroupLayoutEntry{
++          .binding = 2,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .texture = wgpu::TextureBindingLayout{.sampleType = wgpu::TextureSampleType::Float,
++                                                .viewDimension = wgpu::TextureViewDimension::e2D},
++      },
++      wgpu::BindGroupLayoutEntry{
++          .binding = 3,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .buffer = wgpu::BufferBindingLayout{.type = wgpu::BufferBindingType::Uniform,
++                                              .minBindingSize = sizeof(HdrUniform)},
++      },
++  };
++  const wgpu::BindGroupLayoutDescriptor layoutDesc{
++      .label = "HDR present bind group layout",
++      .entryCount = entries.size(),
++      .entries = entries.data(),
++  };
++  r.layout = webgpu::g_device.CreateBindGroupLayout(&layoutDesc);
++  const wgpu::PipelineLayoutDescriptor pipelineLayoutDesc{.bindGroupLayoutCount = 1, .bindGroupLayouts = &r.layout};
++  const auto pipelineLayout = webgpu::g_device.CreatePipelineLayout(&pipelineLayoutDesc);
++  r.pipeline = make_hdr_pipeline(module, pipelineLayout, wgpu::TextureFormat::RGBA16Float);
++  r.pipelinePq = make_hdr_pipeline(module, pipelineLayout, wgpu::TextureFormat::RGB10A2Unorm);
++  const wgpu::BufferDescriptor bufferDesc{
++      .label = "HDR present uniform",
++      .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
++      .size = sizeof(HdrUniform),
++  };
++  r.uniform = webgpu::g_device.CreateBuffer(&bufferDesc);
++  r.dumpUniform = webgpu::g_device.CreateBuffer(&bufferDesc);
++}
++
++void hdr_dump(const wgpu::BindGroup& bindGroup, uint32_t width, uint32_t height) { // (bindGroup: dumpUniform's)
++  const char* dir = getenv("AURORA_HDR_DUMP");
++  auto& r = g_hdrRes;
++  if (!dir || !*dir || r.dumps >= 20) {
++    return;
++  }
++  const char* every = getenv("AURORA_HDR_DUMP_EVERY");
++  const uint64_t n = every && atoi(every) > 0 ? static_cast<uint64_t>(atoi(every)) : 600;
++  if (r.frames % n != 0) {
++    return;
++  }
++  const wgpu::TextureDescriptor texDesc{
++      .label = "HDR dump",
++      .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc,
++      .size = {width, height, 1},
++      .format = wgpu::TextureFormat::RGBA16Float,
++  };
++  const auto tex = webgpu::g_device.CreateTexture(&texDesc);
++  const uint32_t rowBytes = (width * 8 + 255) & ~255u;
++  const wgpu::BufferDescriptor bufDesc{
++      .label = "HDR dump readback",
++      .usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst,
++      .size = static_cast<uint64_t>(rowBytes) * height,
++  };
++  const auto buf = webgpu::g_device.CreateBuffer(&bufDesc);
++  auto encoder = webgpu::g_device.CreateCommandEncoder();
++  const wgpu::RenderPassColorAttachment attachment{
++      .view = tex.CreateView(),
++      .loadOp = wgpu::LoadOp::Clear,
++      .storeOp = wgpu::StoreOp::Store,
++  };
++  const wgpu::RenderPassDescriptor passDesc{.colorAttachmentCount = 1, .colorAttachments = &attachment};
++  auto pass = encoder.BeginRenderPass(&passDesc);
++  pass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
++  pass.SetPipeline(r.pipeline);
++  pass.SetBindGroup(0, bindGroup);
++  pass.Draw(3);
++  pass.End();
++  const wgpu::TexelCopyTextureInfo src{.texture = tex};
++  const wgpu::TexelCopyBufferInfo dst{.layout = {.offset = 0, .bytesPerRow = rowBytes, .rowsPerImage = height},
++                                      .buffer = buf};
++  const wgpu::Extent3D size{width, height, 1};
++  encoder.CopyTextureToBuffer(&src, &dst, &size);
++  const auto cmd = encoder.Finish();
++  webgpu::g_queue.Submit(1, &cmd);
++  bool ok = false;
++  const auto future = buf.MapAsync(wgpu::MapMode::Read, 0, bufDesc.size, wgpu::CallbackMode::WaitAnyOnly,
++                                   [&ok](wgpu::MapAsyncStatus status, wgpu::StringView) {
++                                     ok = status == wgpu::MapAsyncStatus::Success;
++                                   });
++  webgpu::g_instance.WaitAny(future, UINT64_MAX);
++  if (!ok) {
++    return;
++  }
++  const auto* data = static_cast<const uint8_t*>(buf.GetConstMappedRange(0, bufDesc.size));
++  const std::string path = std::string(dir) + "/hdr_" + std::to_string(r.frames) + ".bin";
++  if (FILE* f = fopen(path.c_str(), "wb")) {
++    const uint32_t head[3] = {0x31524448u, width, height}; // "HDR1"
++    fwrite(head, sizeof head, 1, f);
++    for (uint32_t y = 0; y < height; ++y) {
++      fwrite(data + static_cast<size_t>(y) * rowBytes, width * 8, 1, f);
++    }
++    fclose(f);
++    ++r.dumps;
++    Log.info("HDR dump {} ({}x{})", path, width, height);
++  }
++  buf.Unmap();
++}
++
++// The primary present in HDR: the interface into its layer, then the picture and the layer into the surface
++void hdr_present(const wgpu::CommandEncoder& encoder, const wgpu::TextureView& view, const present::Request& request,
++                 uint32_t width, uint32_t height, bool pq) {
++  hdr_init();
++  auto& r = g_hdrRes;
++  if (!r.uiView || r.uiWidth != width || r.uiHeight != height) {
++    const wgpu::TextureDescriptor uiDesc{
++        .label = "HDR interface layer",
++        .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding,
++        .size = {width, height, 1},
++        .format = webgpu::g_efbFormat,
++    };
++    r.ui = webgpu::g_device.CreateTexture(&uiDesc);
++    r.uiView = r.ui.CreateView();
++    r.uiWidth = width;
++    r.uiHeight = height;
++  }
++  {
++    const wgpu::RenderPassColorAttachment attachment{
++        .view = r.uiView,
++        .loadOp = wgpu::LoadOp::Clear,
++        .storeOp = wgpu::StoreOp::Store,
++        .clearValue = {0.0, 0.0, 0.0, 0.0},
++    };
++    const wgpu::RenderPassDescriptor passDesc{
++        .label = "HDR interface pass",
++        .colorAttachmentCount = 1,
++        .colorAttachments = &attachment,
++        .timestampWrites = webgpu::gpu_prof::pass_writes("ImGui"),
++    };
++    const auto pass = encoder.BeginRenderPass(&passDesc);
++    if (request.imguiDrawData) {
++      pass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
++      pass.SetScissorRect(0, 0, width, height);
++      imgui::render(pass, request.imguiDrawData);
++    }
++    pass.End();
++  }
++  const float paper = webgpu::g_hdr.paper.load(std::memory_order_acquire);
++  const float peak = webgpu::g_hdr.peak.load(std::memory_order_acquire);
++  const auto& vp = request.viewport;
++  HdrUniform u{
++      .rect = {vp.left, vp.top, std::max(vp.width, 1.f), std::max(vp.height, 1.f)},
++      .hdr = {paper / 80.f, peak / paper, 0.75f, 0.5f},
++      .flags = {request.scene3d ? 1.f : 0.f, pq ? 1.f : 0.f, 0.f, 0.f},
++  };
++  webgpu::g_queue.WriteBuffer(r.uniform, 0, &u, sizeof u);
++  u.flags[1] = 0.f;
++  webgpu::g_queue.WriteBuffer(r.dumpUniform, 0, &u, sizeof u);
++  const auto bind = [&](const wgpu::Buffer& uniform) {
++    const std::array entries{
++        wgpu::BindGroupEntry{.binding = 0, .sampler = request.source.sampler},
++        wgpu::BindGroupEntry{.binding = 1, .textureView = request.source.view},
++        wgpu::BindGroupEntry{.binding = 2, .textureView = r.uiView},
++        wgpu::BindGroupEntry{.binding = 3, .buffer = uniform, .size = sizeof(HdrUniform)},
++    };
++    const wgpu::BindGroupDescriptor bindDesc{.layout = r.layout, .entryCount = entries.size(), .entries = entries.data()};
++    return webgpu::g_device.CreateBindGroup(&bindDesc);
++  };
++  const auto bindGroup = bind(r.uniform);
++  const wgpu::RenderPassColorAttachment attachment{
++      .view = view,
++      .loadOp = wgpu::LoadOp::Clear,
++      .storeOp = wgpu::StoreOp::Store,
++  };
++  const wgpu::RenderPassDescriptor passDesc{
++      .label = "HDR present pass",
++      .colorAttachmentCount = 1,
++      .colorAttachments = &attachment,
++      .timestampWrites = webgpu::gpu_prof::pass_writes("Present blit"),
++  };
++  auto pass = encoder.BeginRenderPass(&passDesc);
++  pass.SetViewport(0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f);
++  pass.SetPipeline(pq ? r.pipelinePq : r.pipeline);
++  pass.SetBindGroup(0, bindGroup);
++  pass.Draw(3);
++  pass.End();
++  ++r.frames;
++  if (getenv("AURORA_HDR_DUMP")) {
++    hdr_dump(bind(r.dumpUniform), width, height);
++  }
++}
++
++// The primary target's format while HDR is on (Undefined: off, or the surface does not offer it)
++wgpu::TextureFormat hdr_target_format(const present::TargetState& target) {
++  if (!webgpu::g_hdr.enabled.load(std::memory_order_acquire)) {
++    return wgpu::TextureFormat::Undefined;
++  }
++  const auto format = webgpu::g_hdr.encoding.load(std::memory_order_acquire) == 1 ? wgpu::TextureFormat::RGB10A2Unorm
++                                                                                  : wgpu::TextureFormat::RGBA16Float;
++  return supports(target, format) ? format : wgpu::TextureFormat::Undefined;
++}
++
+ uint32_t scissor_coord(double value, uint32_t maximum) {
+   return std::isfinite(value) ? static_cast<uint32_t>(std::clamp(value, 0.0, static_cast<double>(maximum))) : 0;
+ }
+@@ -308,7 +645,9 @@ TargetSnapshot snapshot(PresentTargetId id, bool primary) {
+       .generation = target->generation.load(std::memory_order_acquire),
+       .revision = target->revision,
+       .size = target->size,
+-      .format = primary ? color_format() : target->format,
++      .format = primary ? (hdr_target_format(*target) != wgpu::TextureFormat::Undefined ? hdr_target_format(*target)
++                                                                                       : color_format())
++                        : target->format,
+       .presentMode = mode,
+       .alphaMode = target->alphaMode,
+       .usage = target->usage,
+@@ -390,6 +729,14 @@ void submit(const Request& request) {
+       .label = encoderLabel.c_str(),
+   };
+   auto encoder = webgpu::g_device.CreateCommandEncoder(&encoderDesc);
++  const bool hdr = request.primary && !request.rmlBindGroup &&
++                   (snapshot.format == wgpu::TextureFormat::RGBA16Float || snapshot.format == wgpu::TextureFormat::RGB10A2Unorm);
++  if (request.primary) {
++    webgpu::g_hdr.active.store(hdr, std::memory_order_release);
++  }
++  if (hdr) {
++    hdr_present(encoder, view, request, width, height, snapshot.format == wgpu::TextureFormat::RGB10A2Unorm);
++  } else {
+   const wgpu::RenderPassColorAttachment attachment{
+       .view = view,
+       .loadOp = wgpu::LoadOp::Clear,
+@@ -438,6 +785,7 @@ void submit(const Request& request) {
+     imgui::render(imguiPass, request.imguiDrawData);
+     imguiPass.End();
+   }
++  } // (SDR)
+ 
+   const auto bufferLabel = target.label + " command buffer";
+   const wgpu::CommandBufferDescriptor bufferDesc{
+--- a/lib/gfx/present_target.hpp
++++ b/lib/gfx/present_target.hpp
+@@ -31,6 +31,7 @@ struct Request {
+   wgpu::BindGroup rmlBindGroup;
+   bool rmlOverlay = false;
+   bool primary = false;
++  bool scene3d = true; // HDR: the frame drew the 3D scene (its highlights expand)
+   imgui::DrawData imguiDrawData;
+ };
+ 
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -754,6 +754,7 @@ void record_xfb_present(imgui::DrawData drawData, wgpu::BindGroup rmlBindGroup,
+   const float scaleX = g_xfb.view ? gxs.xfbScaleX : 1.f;
+   auto request = record_present(efb.xfb, xfb_present_source(), resample, scaleY, scaleX, gxs.colorCorrection);
+   request.primary = true;
++  request.scene3d = gxs.frameScene;
+   request.imguiDrawData = std::move(drawData);
+   request.rmlBindGroup = std::move(rmlBindGroup);
+   request.rmlOverlay = rmlOverlay;
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -2024,6 +2024,9 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+   // With HUD anchoring on, every 2D draw decides for itself: a full-width bar after a small piece
+   // kept the piece's 4:3 scales (the intro scanner's frame bars), a side piece after a centered one
+   // stayed in the middle.
++  if (!gfx::is_offscreen()) {
++    note_hdr_draw(g_gxState.projType != GX_ORTHOGRAPHIC && !render_to_texture_viewport());
++  }
+   const bool unchanged = g_gxState.dirty == 0 && fmt == sDrawCache.lastDrawFmt && !g_gxState.fillScreen &&
+                          !g_gxState.scissorChanged && !is_screen_sprite(static_cast<GXPrimitive>(prim), vtxCount) &&
+                          !(g_gxState.hudAnchoring && g_gxState.projType == GX_ORTHOGRAPHIC);
+@@ -2417,3 +2420,23 @@ void clear_draw_cache() noexcept {
+ }
+ 
+ } // namespace aurora::gx::fifo
++
++namespace aurora::gx {
++// HDR (AuroraSetHdr): whether a frame draws the 3D scene, counted at every draw to the frame (not
++// render-to-texture passes) at any aspect - frames all in 2D (menus, the codec) keep their white at
++// paper white instead of expanding it toward the peak
++namespace {
++u32 sHdrDraws = 0, sHdrPersp = 0;
++} // namespace
++
++void note_hdr_draw(bool perspective) noexcept {
++  ++sHdrDraws;
++  sHdrPersp += perspective ? 1 : 0;
++}
++
++bool hdr_frame_scene(bool previous) noexcept {
++  const bool scene = sHdrDraws ? sHdrPersp >= 20 : previous;
++  sHdrDraws = sHdrPersp = 0;
++  return scene;
++}
++} // namespace aurora::gx
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -402,6 +402,7 @@ struct GXState {
+   // Letterbox bars left out (AuroraSetNoLetterbox).
+   bool noLetterbox = false;
+   u32 dispCopyCount = 0;           // display copies so far: frame boundaries for the HUD's bookkeeping
++  bool frameScene = true;          // the last frame copied for display drew the 3D scene (HDR: its highlights expand)
+   bool scissorChanged = false;     // the game set a scissor since the last draw's widescreen scales
+   bool hudScissorAdjusted = false; // the render scissor follows a 2D draw kept at its 4:3 shape
+   // GX_AURORA_SET_SCREEN_SPACE_2D: orthographic draws in the target's own screen space
+@@ -651,4 +652,8 @@ u8 comp_type_size(GXAttr attr, GXCompType type) noexcept;
+ u8 comp_cnt_count(GXAttr attr, GXCompCnt cnt) noexcept;
+ 
+ constexpr bool efb_has_alpha(GXPixelFmt format) noexcept { return format == GX_PF_RGBA6_Z24; }
++// HDR (AuroraSetHdr): each draw counted (command_processor.cpp); at a display copy, whether that
++// frame drew the 3D scene (previous: kept for a copy with nothing drawn, the same picture again)
++void note_hdr_draw(bool perspective) noexcept;
++bool hdr_frame_scene(bool previous) noexcept;
+ } // namespace aurora::gx
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -295,6 +295,7 @@ void bp_clear_depth(u8, u32 value) noexcept { g_gxState.clearDepth = reg_get(val
+ void bp_efb_copy(u8, u32 value) noexcept {
+   const bool clear = reg_get(value, 1, 11) != 0;
+   if (reg_get(value, 1, 14) != 0) {
++    g_gxState.frameScene = hdr_frame_scene(g_gxState.frameScene);
+     ++g_gxState.dispCopyCount;
+     copy_disp(clear);
+   } else {
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -407,6 +407,8 @@ bool enable_normal_buffer() {
+   return true;
+ }
+ 
++HdrState g_hdr;
++
+ wgpu::RenderPipeline copy_pipeline(wgpu::TextureFormat format, bool premultipliedAlpha) {
+   if (const auto it = g_CopyPipelines.find(format); it != g_CopyPipelines.end()) {
+     return it->second[premultipliedAlpha];
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -6,6 +6,7 @@
+ #include "wgpu.hpp"
+ 
+ #include <array>
++#include <atomic>
+ #include <cstdint>
+ #include <span>
+ 
+@@ -60,6 +61,16 @@ extern bool g_astcTexturesSupported;
+ extern bool g_textureComponentSwizzleSupported;
+ extern bool g_dualSourceBlendingSupported;
+ 
++// HDR output (AuroraSetHdr), read by the presenter on the render worker
++struct HdrState {
++  std::atomic<bool> enabled{false};
++  std::atomic<float> paper{200.f};  // nits: the game's white and the interface
++  std::atomic<float> peak{1000.f};  // nits: where the game's highlights go
++  std::atomic<bool> active{false};  // frames are presented in HDR now
++  std::atomic<int> encoding{0};     // 0 scRGB (RGBA16Float), 1 HDR10 (RGB10A2Unorm, PQ in BT.2020)
++};
++extern HdrState g_hdr;
++
+ bool initialize(AuroraBackend backend, bool allowCpu);
+ void shutdown();
+ void resize_efb(uint32_t width, uint32_t height);

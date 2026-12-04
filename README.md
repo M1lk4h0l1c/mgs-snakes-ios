@@ -47,6 +47,10 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
 - **CRT gamma.** The picture's gamma and colors moved toward how the game looked on a CRT TV (the
   filter MGSHDFix uses for the Master Collection), at full strength by default: DISPLAY > "CRT
   gamma correction" sets it from 0% (off) to 200%.
+- **HDR.** On Windows, with the display in HDR mode (Use HDR in Windows' display settings),
+  DISPLAY > HDR lets lights and glows go above the picture's white. Highlights and paper white are
+  set in nits (the defaults come from the display and Windows, with a reset button); the menus,
+  the title and the codec stay at paper white. Linux, the Steam Deck and macOS stay SDR for now.
 - **Controls.** The MGS2 Master Collection layout by default (the GameCube layout is an option),
   the Master Collection's keyboard and mouse layouts (A and B), mouse and gyro aiming in first
   person (the mouse turns the view directly, with no top speed; "Raw mouse look" off steers the
