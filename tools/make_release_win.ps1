@@ -1,5 +1,7 @@
-# Packs a Windows build into a zip: the program, its symbols (crash call stacks in the session
-# logs), the DLLs next to it, the license and a short readme.
+# Packs a Windows build into a zip: the program, the DLLs next to it, the license and a short readme.
+# Its symbols (mgs_snakes.pdb, ~280 MB zipped with three releases built in) stay out of the zip and are
+# kept in build\release\symbols\<zip name>\: crash logs give module + offset (main.cpp moduleOffset),
+# read with them.
 #   powershell -ExecutionPolicy Bypass -File tools\make_release_win.ps1 [-BuildDir build\windows] [-Out build\TwinSnakesRecomp-windows-x64.zip]
 # The program holds the recompiled game: the zip is for the person whose disc it was built from.
 param(
@@ -20,7 +22,10 @@ $stage = Join-Path $root "build\release-windows\Twin Snakes Recomp"
 if (Test-Path (Split-Path $stage)) { Remove-Item -Recurse -Force (Split-Path $stage) }
 New-Item -ItemType Directory -Force $stage | Out-Null
 
-Copy-Item (Join-Path $BuildDir "mgs_snakes.exe"), (Join-Path $BuildDir "mgs_snakes.pdb") $stage
+Copy-Item (Join-Path $BuildDir "mgs_snakes.exe") $stage
+$symbols = Join-Path $root ("build\release\symbols\" + [IO.Path]::GetFileNameWithoutExtension($Out))
+New-Item -ItemType Directory -Force $symbols | Out-Null
+Copy-Item (Join-Path $BuildDir "mgs_snakes.exe"), (Join-Path $BuildDir "mgs_snakes.pdb") $symbols
 Get-ChildItem $BuildDir -Filter *.dll | Copy-Item -Destination $stage
 # (HDR when Vulkan is used: the port's Vulkan layer tsr_hdr_layer.dll comes with the DLLs above, its manifest here)
 if (Test-Path (Join-Path $BuildDir "tsr_hdr_layer.json")) { Copy-Item (Join-Path $BuildDir "tsr_hdr_layer.json") $stage }

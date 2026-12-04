@@ -451,7 +451,26 @@ void hostCrash(int sig, void* info, void* uc) {
     quit(3);
 }
 #else
-// The host call stack, symbolized from the PDB (fatal errors only).
+// An address as module + offset ("mgs_snakes.exe+0x1a2b3c"): what a crash log can be read with when
+// the PDB is not next to the program (the release downloads leave it out; each release's is kept)
+static std::string moduleOffset(const void* a) {
+    HMODULE mod = nullptr;
+    char text[MAX_PATH + 32];
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCWSTR>(a), &mod) &&
+        mod) {
+        char path[MAX_PATH] = "?";
+        GetModuleFileNameA(mod, path, MAX_PATH);
+        const char* name = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+        snprintf(text, sizeof text, "%s+0x%llx", name,
+                 (unsigned long long)(reinterpret_cast<uintptr_t>(a) - reinterpret_cast<uintptr_t>(mod)));
+    } else {
+        snprintf(text, sizeof text, "%p", a);
+    }
+    return text;
+}
+
+// The host call stack, symbolized from the PDB if it is there, else as module + offset (fatal errors only).
 void printHostStack(FILE* f, int skip) {
     void* frames[48];
     const USHORT n = CaptureStackBackTrace(DWORD(skip + 1), 48, frames, nullptr);
@@ -471,18 +490,19 @@ void printHostStack(FILE* f, int skip) {
             line.SizeOfStruct = sizeof line;
             DWORD ldisp = 0;
             if (SymGetLineFromAddr64(proc, a, &ldisp, &line))
-                fprintf(f, "  %s+0x%llx (%s:%lu)\n", si->Name, (unsigned long long)disp, line.FileName, line.LineNumber);
+                fprintf(f, "  %s+0x%llx (%s:%lu) [%s]\n", si->Name, (unsigned long long)disp, line.FileName, line.LineNumber,
+                        moduleOffset(frames[i]).c_str());
             else
-                fprintf(f, "  %s+0x%llx\n", si->Name, (unsigned long long)disp);
+                fprintf(f, "  %s+0x%llx [%s]\n", si->Name, (unsigned long long)disp, moduleOffset(frames[i]).c_str());
         } else {
-            fprintf(f, "  %p\n", frames[i]);
+            fprintf(f, "  %s\n", moduleOffset(frames[i]).c_str());
         }
     }
 }
 
 static LONG WINAPI onHostCrash(EXCEPTION_POINTERS* ep) {
-    fprintf(stderr, "\nFATAL: host exception %08lX at %p\n", ep->ExceptionRecord->ExceptionCode,
-            ep->ExceptionRecord->ExceptionAddress);
+    fprintf(stderr, "\nFATAL: host exception %08lX at %p (%s)\n", ep->ExceptionRecord->ExceptionCode,
+            ep->ExceptionRecord->ExceptionAddress, moduleOffset(ep->ExceptionRecord->ExceptionAddress).c_str());
     if (g_trace) printTraceRing(stderr, 40);
     quit(3);
     return EXCEPTION_EXECUTE_HANDLER;
@@ -1541,6 +1561,11 @@ int main(int argc, char** argv) {
         logf("disc", "release: %s (%s)", regionName(id), id);
     }
     tableInit();
+    // R2_CRASH_TEST=host|abort (tests): a crash right here, to see what the log says about one
+    if (const char* c = getenv("R2_CRASH_TEST")) {
+        if (!strcmp(c, "abort")) abort();
+        if (!strcmp(c, "host")) *static_cast<volatile int*>(nullptr) = 1;
+    }
     discFindSecond();
     // Disc at start (setting start_disc, GAME > GAMEPLAY; R2_BOOT_DISC2 in tests): disc 2 when its
     // image is found. The game asks for the other disc when it needs it (a save from disc 1, the story
