@@ -9,6 +9,7 @@
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_timer.h>
 #include <aurora/aurora.h>
 #include <aurora/input.hpp>
 #include <aurora/pad.hpp>
@@ -79,16 +80,16 @@ void parseScript(const char* s) {
 
 // The keyboard's GameCube bindings (keyboard_layout=gamecube; the Controls page's keyboard rows): the
 // keys stand for the GameCube buttons. With the Master Collection layouts the port reads the keys
-// itself (kbmApply) and Aurora's keyboard bindings are empty.
-void defaultKeyboard(bool gamecube = true) {
+// itself (kbmApply) and port 1 takes no keyboard bindings at all (useAuroraKeyboard). Those layouts
+// used to hand Aurora an empty default list instead, which changed nothing (Aurora replaces defaults
+// control by control), so these keys stayed on beside the layout's: E crouched as well as acting, R
+// went to first person as well as the weapons, 1 opened the items with the codec, 2 the weapons
+// instead of pausing (issues #12, #40, #42).
+void defaultKeyboard() {
     using aurora::binding::Binding;
     using aurora::binding::PhysicalInput;
     const auto& c = aurora::pad::controls();
     std::vector<Binding> keys;
-    if (!gamecube) {
-        aurora::pad::set_default_keyboard_bindings(0, std::move(keys));
-        return;
-    }
     auto key = [&](aurora::binding::ControlId target, SDL_Scancode k, float scale = 1.f) {
         keys.push_back({.input = {.control = PhysicalInput::Key{k}}, .target = target, .scale = scale});
     };
@@ -121,6 +122,10 @@ void defaultKeyboard(bool gamecube = true) {
     key(c.right, SDL_SCANCODE_H);
     aurora::pad::set_default_keyboard_bindings(0, std::move(keys));
 }
+
+// Aurora's keyboard bindings feed port 1 only with keyboard_layout=gamecube (Aurora patch 0059);
+// the player's own GameCube key bindings stay stored for that layout either way.
+void useAuroraKeyboard(int keyboardLayout) { aurora::pad::set_keyboard_enabled(0, keyboardLayout == 2); }
 
 // --- controller updates off the game thread ---------------------------------------------------
 // SDL rescans its controllers inside SDL_UpdateJoysticks when Windows reports a device change:
@@ -544,6 +549,7 @@ void init(bool pads) {
     for (auto& e : s_lastPads) e.err = PAD_ERR_NO_CONTROLLER;
     if (pads) {
         defaultKeyboard();
+        useAuroraKeyboard(settings::get().keyboardLayout);
         PADInit();
         // a port 1 pin is followActiveController's, from the last session: start automatic
         if (aurora::pad::port_preference(0).state == aurora::pad::PortAssignment::Controller)
@@ -931,6 +937,29 @@ bool scriptHeld(int code) {
         if (k.code == code && t >= k.at && t < k.at + k.len) return true;
     return false;
 }
+// R2_KEY_EVENTS=1: the scripted keys also go out as SDL key events, as a real keyboard's would (what
+// Aurora's keyboard bindings see; the port reads its own from the script)
+void scriptKeyEvents() {
+    static const bool on = envFlag("R2_KEY_EVENTS");
+    if (!on || s_keyScript.empty()) return;
+    static std::vector<bool> was(s_keyScript.size(), false);
+    for (size_t i = 0; i < s_keyScript.size(); i++) {
+        const auto& k = s_keyScript[i];
+        if (k.code <= 0) continue;
+        const double t = keyScriptTime();
+        const bool held = t >= k.at && t < k.at + k.len;
+        if (held == was[i]) continue;
+        was[i] = held;
+        SDL_Event e{};
+        e.type = held ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        e.key.timestamp = SDL_GetTicksNS();
+        e.key.windowID = aurora_get_window() ? SDL_GetWindowID(aurora_get_window()) : 0;
+        e.key.scancode = SDL_Scancode(k.code);
+        e.key.key = SDL_GetKeyFromScancode(SDL_Scancode(k.code), SDL_KMOD_NONE, false);
+        e.key.down = held;
+        SDL_PushEvent(&e);
+    }
+}
 float scriptMotion(int code) {
     const double t = keyScriptTime();
     float m = 0.f;
@@ -958,11 +987,12 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     static int applied = -1;
     if (st.keyboardLayout != applied) {
         applied = st.keyboardLayout;
-        defaultKeyboard(applied == 2);
+        useAuroraKeyboard(applied);
         logf("input", "keyboard and mouse: %s", applied == 2   ? "the GameCube buttons as bound"
                                                 : applied == 1 ? "Master Collection layout A (keyboard; the mouse looks in first person)"
                                                                : "Master Collection layout B (keyboard and mouse)");
     }
+    scriptKeyEvents();
     float mdx = 0.f, mdy = 0.f;
     const SDL_MouseButtonFlags mb = SDL_GetRelativeMouseState(&mdx, &mdy);  // (also gathers the motion since the last poll)
     if (applied == 2) {
@@ -1022,11 +1052,11 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     const bool lower = key(k.lower) || (k.mouse && rmb);
     if (lower && !lowerWas && s_kbmActive) s_kbmLower = true;
     lowerWas = lower;
-    if (menu) return;  // (the menu has them; port 1 is left alone)
-    if (p.err != PAD_ERR_NONE) {  // (no controller: the keyboard is port 1's)
+    if (p.err != PAD_ERR_NONE) {  // (no controller: the keyboard is port 1's, the menu open or not)
         p = PADStatus{};
         p.err = PAD_ERR_NONE;
     }
+    if (menu) return;  // (the menu has them; port 1 is left alone)
     // WASD: the control stick (a diagonal as a stick's full push there: the game clamps it to 39, 39 of
     // its circle, and Run on diagonals squares it so Snake runs - hle_game.cpp), Left Shift walks
     float x = float(key(SDL_SCANCODE_D)) - float(key(SDL_SCANCODE_A)), y = float(key(SDL_SCANCODE_W)) - float(key(SDL_SCANCODE_S));
