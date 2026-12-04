@@ -562,7 +562,21 @@ void init(bool pads) {
             .label = "mgs_snakes.pointer",
             .priority = aurora::input::kGameLayerPriority - 1,
             .onEvent = [](const aurora::input::InputEvent&, void*) { return aurora::input::EventResult::Pass; },
-            .pointerMode = [](void*) { return aurora::input::PointerMode::AutoHide; },
+            // in play with the keyboard and mouse (the Master Collection layouts) the pointer has no use
+            // and stays hidden (issue #5: it showed whenever the mouse moved); menus keep it
+            .pointerMode =
+                [](void*) {
+                    const bool hide = kbmPromptsInUse() && gameInPlay() && !gfx::menuOpen();
+                    static int was = -1;
+                    if (int(hide) != was) {
+                        was = int(hide);
+                        static int lines = 0;
+                        if (lines++ < 40)
+                            logf("input", "mouse pointer: %s", hide ? "hidden (in play with the keyboard and mouse)"
+                                                                    : "shown when the mouse moves");
+                    }
+                    return hide ? aurora::input::PointerMode::Hidden : aurora::input::PointerMode::AutoHide;
+                },
         });
         gyro::init();
         std::thread(joystickThread).detach();
@@ -1072,7 +1086,12 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     }
     // the mouse in first-person view: what it moved, turned at the game's rate (up to its most a frame;
     // the rest the next frames, at most four frames' worth)
-    if (look) {
+    if (look && st.mouseRaw) {
+        // raw (the default): straight into the view angles at the game's next pad update, no top speed
+        const float units = kUnitsPerCount * float(std::clamp(st.mouseSpeed, 25, 400)) / 100.f;
+        firstPersonTurn(-mdx * units, (st.invertY ? -mdy : mdy) * units);
+        s_lookX = s_lookY = 0.f;
+    } else if (look) {
         const float units = kUnitsPerCount * float(std::clamp(st.mouseSpeed, 25, 400)) / 100.f, most = 4.f * 38.f;
         s_lookX = std::clamp(s_lookX + mdx * units, -most, most);
         s_lookY = std::clamp(s_lookY + (st.invertY ? mdy : -mdy) * units, -most, most);

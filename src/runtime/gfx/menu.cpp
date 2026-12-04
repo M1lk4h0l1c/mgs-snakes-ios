@@ -2838,13 +2838,22 @@ void pageControls() {
             s_changed = true;
         }
     }
-    if (settings::get().keyboardLayout != 2 &&
-        percentRow("Mouse look speed", settings::get().mouseSpeed,
-                   "How far the view turns for a move of the mouse in first-person view (up to the game's own most, "
-                   "about 200 degrees a second; a faster move catches up over the next frames). Invert Y axis below "
-                   "flips the mouse's up and down too.",
-                   25, 400, 5))
-        s_changed = true;
+    if (settings::get().keyboardLayout != 2) {
+        settings::Settings& st = settings::get();
+        if (percentRow("Mouse look speed", st.mouseSpeed,
+                       st.mouseRaw ? "How far the view turns for a move of the mouse in first-person view. Invert Y axis "
+                                     "below flips the mouse's up and down too."
+                                   : "How far the view turns for a move of the mouse in first-person view (up to the game's "
+                                     "own most, about 200 degrees a second; a faster move catches up over the next frames). "
+                                     "Invert Y axis below flips the mouse's up and down too.",
+                       25, 400, 5))
+            s_changed = true;
+        if (toggleRow("Raw mouse look", st.mouseRaw,
+                      "On: in first-person view the mouse turns the view directly, as far and as fast as you move it. "
+                      "Off: the mouse steers the game's stick, which turns at most about 200 degrees a second "
+                      "and eases in, like a controller."))
+            s_changed = true;
+    }
     heading("CONTROL STICK");
     {
         settings::Settings& st = settings::get();

@@ -80,6 +80,10 @@ struct Settings {
     // controller's stick click does it, as the Master Collection's L3 - 0 off, 1 L3, 2 R3, 3 either
     int lowerWeapon = 1;
     int mouseSpeed = 100;  // 25..400
+    // Raw mouse look (issue #5): the mouse turns the first-person view directly (hle_game.cpp), straight
+    // into the game's view angles, with no top speed. Off: through the game's stick (at most ~200
+    // degrees a second, a faster move caught up over the next frames).
+    bool mouseRaw = true;
     bool tileMenus = true;  // widescreen: menu backgrounds continue into the sides
     // The game's own dither: a screen-space texture blended over every frame, sized for 640x480;
     // above that it shows as a coarse grid (the Hoth sky). Off like Dolphin's "Disable Dithering" code.
