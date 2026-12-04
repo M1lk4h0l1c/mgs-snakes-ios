@@ -654,7 +654,7 @@ int port1Triggers(TriggerView& v) {
 // LB / RB never open those windows. button_layout=gamecube: the GameCube buttons as bound (the
 // Controls page).
 namespace {
-enum : u32 { kPhysSouth = 1, kPhysEast = 2, kPhysWest = 4, kPhysNorth = 8, kPhysStart = 16, kPhysRb = 32, kPhysL3 = 128, kPhysR3 = 256 };
+enum : u32 { kPhysSouth = 1, kPhysEast = 2, kPhysWest = 4, kPhysNorth = 8, kPhysStart = 16, kPhysRb = 32, kPhysLb = 64, kPhysL3 = 128, kPhysR3 = 256 };
 u32 s_phys = 0;  // port 1's controller's face buttons, Start and RB as last read (JoystickAccess held)
 bool s_physValid = false;
 // a combination sent for a moment: `first` from the start, `second` added after 3 retraces (the
@@ -697,7 +697,7 @@ bool layoutTest() {
 
 // R2_PAD_SCRIPT="<seconds>:<button>[*<seconds held>],..." (automated runs): port 1's controller
 // buttons by position from the first entry's time on (counted from the first poll), no controller
-// read - south, east, west, north, start (Menu), rb, view (a tap: the codec, as gfx/menu.cpp sends
+// read - south, east, west, north, start (Menu), rb, lb, l3, r3, view (a tap: the codec, as gfx/menu.cpp sends
 // it), pad (no button: a controller connected from then); held 0.2 s unless given.
 struct PhysPress {
     double at, len;
@@ -713,8 +713,8 @@ bool padScript() {
             const char* name;
             u32 bits;
         } names[] = {{"south", kPhysSouth}, {"east", kPhysEast}, {"west", kPhysWest}, {"north", kPhysNorth},
-                     {"start", kPhysStart}, {"rb", kPhysRb},     {"view", 0},           {"pad", 64},
-                     {"l3", kPhysL3},       {"r3", kPhysR3}};
+                     {"start", kPhysStart}, {"rb", kPhysRb},     {"lb", kPhysLb},       {"view", 0},
+                     {"pad", 1u << 30},     {"l3", kPhysL3},       {"r3", kPhysR3}};  // (pad: no button's bit)
         while (s && *s) {
             char* end;
             const double at = strtod(s, &end);
@@ -771,6 +771,7 @@ void readPhysical() {
              (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_NORTH) ? kPhysNorth : 0) |
              (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_START) ? kPhysStart : 0) |
              (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kPhysRb : 0) |
+             (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? kPhysLb : 0) |
              (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_LEFT_STICK) ? kPhysL3 : 0) |
              (SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_RIGHT_STICK) ? kPhysR3 : 0);
 }
@@ -798,6 +799,12 @@ void mgs2Layout(PADStatus& p, bool muted) {
     if (s_phys & kPhysWest) b |= play ? PAD_BUTTON_A : PAD_BUTTON_X;
     if (s_phys & kPhysNorth) b |= PAD_BUTTON_Y;
     if (s_phys & kPhysRb) b |= PAD_TRIGGER_Z;  // (first person view)
+    // LB held with the weapon up (issues #31, #34): Snake moves with it aimed, as L1 does in the Master
+    // Collection. The game's own move is the weapon button with B held (measured in the hangar: the
+    // weapon held and the stick only turns Snake; with B too he moves, the weapon still up, and fires
+    // when it is let go) - on a GameCube pad two neighboring buttons, on Xbox and PlayStation pads both
+    // under the thumb. LB alone does nothing (B alone punches).
+    if (play && (s_phys & kPhysLb) && (b & PAD_BUTTON_A)) b |= PAD_BUTTON_B;
     static bool startWas = false;
     const bool start = s_phys & kPhysStart;
     if (play) {

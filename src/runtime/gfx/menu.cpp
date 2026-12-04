@@ -2792,8 +2792,8 @@ void pageControls() {
         settings::Settings& st = settings::get();
         const bool sel = rowBegin("Controller layout",
                                   "MGS2: as in Metal Gear Solid 2 (Master Collection). In play A crouches and crawls, "
-                                  "B punches, X uses the weapon, Y is the action button, RB first person view, LT / RT "
-                                  "items / weapons, Menu pauses, a tap of View opens the codec (Back + Start opens this "
+                                  "B punches, X uses the weapon (with LB held too Snake moves with it aimed), Y is the "
+                                  "action button, RB first person view, LT / RT items / weapons, Menu pauses, a tap of View opens the codec (Back + Start opens this "
                                   "menu), and Menu closes the pause screen and the codec; in menus A confirms and B "
                                   "cancels. GameCube: the GameCube buttons as bound below.");
         static const char* const kNames[] = {"MGS2", "GAMECUBE"};

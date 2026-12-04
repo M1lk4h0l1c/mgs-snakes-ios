@@ -47,11 +47,15 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   gamma correction" sets it from 0% (off) to 200%.
 - **Controls.** The MGS2 Master Collection layout by default (the GameCube layout is an option),
   the Master Collection's keyboard and mouse layouts (A and B), mouse and gyro aiming in first
-  person, Invert Y and rebinding. L3 puts a drawn weapon down without firing, as in the Master
-  Collection (R3 or off in the menu; N or the right click on the keyboard). Snake runs at a
-  diagonal too: the original walks when the stick is pushed fully to a diagonal (Run on diagonals
-  in the menu turns that back on). Button prompts (pause
-  screen, codec, incoming calls, the torture) show your controller's buttons or your keys.
+  person (the mouse turns the view directly, with no top speed; "Raw mouse look" off steers the
+  game's stick instead), Invert Y and rebinding. L3 puts a drawn weapon down without firing, as in
+  the Master Collection (R3 or off in the menu; N or the right click on the keyboard), and LB held
+  with the weapon up moves Snake with it aimed. A tap of LT / RT takes the item / weapon off or
+  puts it back on and a hold opens the window, digital triggers and the keyboard included ("Quick
+  change on taps"; off, a full pull clicks and opens the window at once, as on the GameCube). Snake
+  runs at a diagonal too: the original walks when the stick is pushed fully to a diagonal (Run on
+  diagonals in the menu turns that back on). Button prompts (pause screen, codec, incoming calls,
+  the torture) show your controller's buttons or your keys.
 - **Psycho Mantis.** Move the controller to port 2, 3 or 4 from the menu, and choose which games
   he finds on your memory card and how many saves he counts. The menu also has Meryl's codec
   frequency, for anyone without the case's back.
