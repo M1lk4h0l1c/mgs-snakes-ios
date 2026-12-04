@@ -1,0 +1,27 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Metal Gear Solid: The Twin Snakes",
+  "wikidata": "Q2480047",
+  "system": "GameCube",
+  "type": "recomp",
+  "project": "Twin Snakes Recomp",
+  "status": "released",
+  "targets": ["Windows", "Linux", "Steam Deck", "macOS", "Android"],
+  "toolchain": ["its own recompiler", "Aurora"],
+  "approach": "main.dol and the game module mgso.rel recompiled to C++ ahead of time, on a native runtime that stands in for the GameCube",
+  "original": [
+    { "region": "USA", "revision": "0" },
+    { "region": "Europe", "revision": "0" },
+    { "region": "Japan", "revision": "0" }
+  ],
+  "launchers": [
+    { "path": "recomplauncher.json", "format": "RecompLauncher" }
+  ],
+  "maintainers": [
+    { "name": "gminustwo", "link": "https://github.com/gminustwo" }
+  ],
+  "links": [
+    { "label": "Discord", "url": "https://discord.gg/8ZPcu2gJpM" }
+  ],
+  "notes": "Plays from the player's own discs (1 and 2; RVZ, ISO, GCZ). Widescreen up to 48:9 with the HUD at the edges, the Master Collection's controls, texture packs, Gecko codes and file mods, cheats, RetroAchievements."
+}
