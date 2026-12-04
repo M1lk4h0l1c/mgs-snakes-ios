@@ -217,15 +217,23 @@ uint32_t RC_CCONV readMemory(uint32_t addr, uint8_t* buf, uint32_t n, rc_client_
 }
 
 // rcheevos' messages. The log is meant to be attached to bug reports as it is, so it names no
-// account: rc_client's "Attempting to log in <user> (with password|token)" loses the name.
+// account: rc_client's "Attempting to log in <user> (with password|token)", "<name> logged in
+// successfully" and "Logging <name> out" lose the name (1.0.1 still wrote the second: a player's
+// account name in the log of issue #24).
 void RC_CCONV logMessage(const char* msg, const rc_client_t*) {
-    static const char kLogin[] = "Attempting to log in ";
+    static const char kLogin[] = "Attempting to log in ", kLoggedIn[] = " logged in successfully",
+                      kLogout[] = "Logging ";
+    const size_t len = strlen(msg);
     if (!strncmp(msg, kLogin, sizeof kLogin - 1)) {
         const char* with = strstr(msg, " (with ");
         logf("ra", "Attempting to log in%s", with ? with : "");
-        return;
+    } else if (len >= sizeof kLoggedIn - 1 && !strcmp(msg + len - (sizeof kLoggedIn - 1), kLoggedIn)) {
+        logf("ra", "logged in successfully");
+    } else if (!strncmp(msg, kLogout, sizeof kLogout - 1) && len > 4 && !strcmp(msg + len - 4, " out")) {
+        logf("ra", "Logging out");
+    } else {
+        logf("ra", "%s", msg);
     }
-    logf("ra", "%s", msg);
 }
 
 std::string badgeUrl(const rc_client_achievement_t* a) {
