@@ -22,6 +22,8 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 
 Copy-Item (Join-Path $BuildDir "mgs_snakes.exe"), (Join-Path $BuildDir "mgs_snakes.pdb") $stage
 Get-ChildItem $BuildDir -Filter *.dll | Copy-Item -Destination $stage
+# (HDR when Vulkan is used: the port's Vulkan layer tsr_hdr_layer.dll comes with the DLLs above, its manifest here)
+if (Test-Path (Join-Path $BuildDir "tsr_hdr_layer.json")) { Copy-Item (Join-Path $BuildDir "tsr_hdr_layer.json") $stage }
 
 # The Visual C++ runtime the build was made with, next to the program (Microsoft's app-local
 # deployment; the loader takes these before System32's). Without it a PC lacking the runtime got

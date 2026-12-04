@@ -16,6 +16,7 @@
 // DIN-style face) for type. The palette's names stayed from Red Two (kGold is the primary
 // green, kAmber the selection cyan, kHolo the secondary green) so its drawing code carries over.
 #include "gx_bridge.h"
+#include "hdr_layer.h"
 
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_events.h>
@@ -35,6 +36,8 @@
 #include <SDL3/SDL_filesystem.h>
 
 #include <algorithm>
+#include <atomic>
+#include <climits>
 #include <iterator>
 #include <type_traits>
 #include <cctype>
@@ -557,19 +560,60 @@ void finishCapture(const std::vector<ControlRow>& rows) {
     s_navBackTb = tbNow() + kTbClock / 4;
 }
 
+// the keyboard's actions (Master Collection layouts, input.cpp): a key or mouse button each, captured
+// through Aurora as the GameCube rows are; Esc (or F1) cancels
+int s_kbmCaptureRow = -1, s_kbmPending = -1;
+std::atomic<int> s_kbmCaptured{0};  // the input that arrived: a scancode, or a mouse button (< 0); INT_MIN cancel
+
+void startKbmCapture(int action) {
+    s_kbmCaptureRow = action;
+    s_kbmCaptured = 0;
+    aurora::binding::capture_next([](const aurora::binding::PhysicalInput& in) {
+        using namespace aurora::binding;
+        if (const auto* k = in.control.get_if<PhysicalInput::Key>()) {
+            s_kbmCaptured = k->scancode == SDL_SCANCODE_ESCAPE || k->scancode == SDL_SCANCODE_F1 ? INT_MIN : int(k->scancode);
+            return;
+        }
+        if (const auto* m = in.control.get_if<PhysicalInput::MouseButton>()) {
+            switch (m->button) {
+            case SDL_BUTTON_LEFT: s_kbmCaptured = -1; return;
+            case SDL_BUTTON_RIGHT: s_kbmCaptured = -2; return;
+            case SDL_BUTTON_MIDDLE: s_kbmCaptured = -3; return;
+            case SDL_BUTTON_X1: s_kbmCaptured = -6; return;
+            case SDL_BUTTON_X2: s_kbmCaptured = -7; return;
+            }
+        }
+        s_kbmCaptured = INT_MIN;  // (a controller's button: cancel)
+    });
+}
+
+// true when a key was bound (settings changed)
+bool finishKbmCapture() {
+    if (s_kbmCaptureRow < 0) return false;
+    const int got = s_kbmCaptured.load();
+    if (got == 0) return false;
+    if (got != INT_MIN) input::kbmBind(s_kbmCaptureRow, got);
+    s_kbmCaptureRow = -1;
+    s_kbmCaptured = 0;
+    s_navBackTb = tbNow() + kTbClock / 4;
+    return got != INT_MIN;
+}
+
 // hotkey rows (hotkeys.cpp captures a combination: held together, then let go)
 int s_pendingHotkey = -1;  // chosen with A / Enter: the capture starts once that is released
 bool s_hotkeyWasCapturing = false;
 
 void cancelCapture() {
-    if (s_captureRow >= 0) aurora::binding::cancel_capture();
+    if (s_captureRow >= 0 || s_kbmCaptureRow >= 0) aurora::binding::cancel_capture();
     s_captureRow = s_pendingCapture = -1;
+    s_kbmCaptureRow = s_kbmPending = -1;
     s_pendingHotkey = -1;
     hotkeys::captureCancel();
 }
 
 bool rebindingNow() {
-    return s_captureRow >= 0 || s_pendingCapture >= 0 || s_pendingHotkey >= 0 || hotkeys::capturing() ||
+    return s_captureRow >= 0 || s_pendingCapture >= 0 || s_kbmCaptureRow >= 0 || s_kbmPending >= 0 || s_pendingHotkey >= 0 ||
+           hotkeys::capturing() ||
            (s_navBackTb && tbNow() < s_navBackTb);
 }
 
@@ -928,7 +972,8 @@ void triggerMeter() {
 }
 
 // a bar from lo to hi percent (steps of `step` from the controller / keys, any value by mouse)
-bool percentRow(const char* text, int& v, const char* help, int lo = 0, int hi = 100, int step = 5) {
+bool percentRow(const char* text, int& v, const char* help, int lo = 0, int hi = 100, int step = 5,
+                const char* format = "%d%%") {
     const bool sel = rowBegin(text, help);
     const float w = 380.f * s_ui, h = ImGui::GetFrameHeight();
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -958,7 +1003,7 @@ bool percentRow(const char* text, int& v, const char* help, int lo = 0, int hi =
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, sel ? vec(kGold) : vec(kText));
-    ImGui::Text("%d%%", nv);
+    ImGui::Text(format, nv);
     ImGui::PopStyleColor();
     if (nv == v) return false;
     v = nv;
@@ -1327,6 +1372,143 @@ void pageGame(settings::Settings& s) {
         s_changed = true;
 }
 
+// --- HDR (Aurora patch 0060) -----------------------------------------------------------------------
+// Direct3D 12 (Windows): Aurora presents on a 16-bit float swap chain, which Windows shows as scRGB;
+// the display's HDR state from SDL's window properties (Windows' "Use HDR" on the display showing
+// the window, the brightness it gives SDR content, how far above that it goes).
+// Vulkan (Linux, the Steam Deck's gamescope; Windows if Vulkan is used): Dawn makes its swap chains in
+// the sRGB color space, so the port's own Vulkan layer (hdr_layer.h, src/vk_hdr_layer) shows Dawn the
+// HDR formats the surface offers and gives the swap chain the HDR color space: scRGB if offered, else
+// HDR10 (a 10-bit swap chain, PQ in BT.2020). There the display counts as in HDR mode when its
+// surface offers an HDR color space (Windows: and SDL says so); without SDL's brightness figures
+// paper white is 203 nits (BT.2408's reference white) and the peak 1000.
+// Read twice a second. HDR output while the setting is on and the display is in HDR mode.
+struct HdrDisplay {
+    bool on = false;
+    float paper = 200.f, peak = 1000.f;  // nits: SDR content's white there, the display's peak (at most 1000)
+    int encoding = 0;                    // 0 scRGB, 1 HDR10
+};
+HdrDisplay s_hdrDisplay;
+bool s_hdrRead = false;
+
+bool hdrVulkan() { return aurora_get_backend() == BACKEND_VULKAN; }
+
+bool hdrSupportedHere() {
+#ifdef _WIN32
+    if (aurora_get_backend() == BACKEND_D3D12) return true;
+#endif
+    return hdrVulkan() && hdrlayer::loaded() && hdrlayer::colorspaceExtension();
+}
+
+void hdrReadDisplay() {
+    SDL_Window* w = aurora_get_window();
+    if (!w) return;
+    const SDL_PropertiesID p = SDL_GetWindowProperties(w);
+    HdrDisplay d;
+    const bool sdlHdr = SDL_GetBooleanProperty(p, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
+    const float white = SDL_GetFloatProperty(p, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1.f);
+    const float headroom = SDL_GetFloatProperty(p, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.f);
+    const int caps = hdrVulkan() ? hdrlayer::caps() : 0;
+    if (hdrVulkan()) {
+        d.encoding = (caps & 1) ? 0 : 1;
+        if ((caps & 2) && getenv("R2_HDR10") && *getenv("R2_HDR10") == '1') d.encoding = 1;  // (tests: HDR10 where scRGB is offered too)
+#ifdef _WIN32
+        d.on = sdlHdr && caps != 0;  // (Windows' Vulkan drivers offer HDR formats in SDR mode too)
+#else
+        d.on = caps != 0;  // (gamescope and Wayland compositors offer HDR color spaces only in HDR mode)
+#endif
+    } else {
+        d.on = sdlHdr;
+    }
+    if (sdlHdr) {
+        d.paper = std::clamp(white * 80.f, 80.f, 500.f);
+        d.peak = std::clamp(white * std::max(headroom, 1.f) * 80.f, d.paper, 1000.f);
+    } else {
+        d.paper = 203.f;
+        d.peak = 1000.f;
+    }
+    if (!s_hdrRead || d.on != s_hdrDisplay.on || d.encoding != s_hdrDisplay.encoding ||
+        std::fabs(d.paper - s_hdrDisplay.paper) > 1.f || std::fabs(d.peak - s_hdrDisplay.peak) > 1.f) {
+        if (hdrVulkan())
+            logf("display", "the display is %s (Vulkan: the surface offers %s%s; SDL: HDR %s, SDR white %.0f nits, peak %.0f nits)",
+                 d.on ? "in HDR mode" : "in SDR mode",
+                 caps == 3 ? "scRGB and HDR10" : caps == 1 ? "scRGB" : caps == 2 ? "HDR10" : "no HDR color space",
+                 !hdrlayer::loaded() ? ", the port's HDR layer is not loaded"
+                 : !hdrlayer::colorspaceExtension() ? ", no VK_EXT_swapchain_colorspace" : "",
+                 sdlHdr ? "on" : "off", white * 80.f, white * std::max(headroom, 1.f) * 80.f);
+        else
+            logf("display", "the display is %s (SDR white %.0f nits, peak %.0f nits%s)", d.on ? "in HDR mode" : "in SDR mode",
+                 white * 80.f, white * std::max(headroom, 1.f) * 80.f, hdrSupportedHere() ? "" : "; no HDR output on this system");
+    }
+    s_hdrDisplay = d;
+    s_hdrRead = true;
+}
+
+int hdrPeakNits() {
+    const settings::Settings& s = settings::get();
+    return s.hdrPeak > 0 ? s.hdrPeak : int(std::lround(s_hdrDisplay.peak));
+}
+int hdrPaperNits() {
+    const settings::Settings& s = settings::get();
+    return s.hdrPaper > 0 ? s.hdrPaper : int(std::lround(s_hdrDisplay.paper));
+}
+
+void hdrTick() {
+    static u64 lastMs = 0;
+    const u64 now = SDL_GetTicks();
+    if (!s_hdrRead || now - lastMs >= 500) {
+        lastMs = now;
+        hdrReadDisplay();
+    }
+    const settings::Settings& s = settings::get();
+    const bool want = s.hdr && s_hdrDisplay.on && hdrSupportedHere();
+    const int enc = hdrVulkan() ? s_hdrDisplay.encoding : 0;
+    const int peak = hdrPeakNits(), paper = std::min(hdrPaperNits(), peak);
+    static bool lastWant = false;
+    static int lastPeak = -1, lastPaper = -1;
+    if (want != lastWant || peak != lastPeak || paper != lastPaper) {
+        if (want != lastWant || lastPeak < 0)
+            logf("display", "HDR output %s%s", want ? "on" : "off",
+                 want ? "" : !s.hdr ? " (the setting)" : !hdrSupportedHere() ? " (not on this system)" : " (the display is in SDR mode)");
+        if (want) logf("display", "HDR: highlights %d nits, paper white %d nits", peak, paper);
+        lastWant = want;
+        lastPeak = peak;
+        lastPaper = paper;
+    }
+    // The title and its menus (3D snakes behind white text) stay at paper white: expanded, the
+    // menu's white text went above it (545 nits at 1280x960 with paper white 280). Elsewhere frames
+    // all in 2D (the codec, the logos) are left at paper white by Aurora.
+    const int applied = gameInTitle() ? paper : peak;
+    static bool appliedWant = false;
+    static int appliedPeak = -1, appliedPaper = -1, appliedEnc = -1;
+    if (want != appliedWant || applied != appliedPeak || paper != appliedPaper || enc != appliedEnc) {
+        if (hdrVulkan()) hdrlayer::setMode(want ? (enc == 0 ? 1 : 2) : 0);  // (before Aurora makes the swap chain)
+        AuroraSetHdrEncoding(enc);
+        AuroraSetHdr(want, float(paper), float(applied));
+        appliedWant = want;
+        appliedPeak = applied;
+        appliedPaper = paper;
+        appliedEnc = enc;
+    }
+    // what Aurora presents (the surface may not take the HDR format), and on Vulkan the color space the
+    // swap chain got
+    static int lastActive = -1, lastUsed = -1;
+    const int active = AuroraHdrActive(), used = hdrVulkan() ? hdrlayer::used() : -1;
+    if (active != lastActive || (hdrVulkan() && active && used != lastUsed)) {
+        if (lastActive >= 0 || active) {
+            if (!active)
+                logf("display", "presenting in SDR");
+            else if (!hdrVulkan())
+                logf("display", "presenting in HDR (16-bit float swap chain, scRGB)");
+            else
+                logf("display", "presenting in HDR (Vulkan: %s swap chain, color space %s)", enc == 0 ? "16-bit float" : "10-bit",
+                     used == 1 ? "scRGB" : used == 2 ? "HDR10 (PQ)" : "sRGB - the layer did not change it");
+        }
+        lastActive = active;
+        lastUsed = used;
+    }
+}
+
 void pageDisplay(settings::Settings& s) {
     heading("SCREEN");
     {
@@ -1383,6 +1565,44 @@ void pageDisplay(settings::Settings& s) {
                    0, 200, 5)) {
         AuroraSetColorCorrection(float(s.crtGamma) / 100.f);  // (live while the bar moves)
         s_changed = true;
+    }
+    {
+        const bool here = hdrSupportedHere(), on = s_hdrDisplay.on;
+        const char* help =
+            !here ? "Brighter highlights on an HDR display. Not available here: Windows (Direct3D 12) or Vulkan with the "
+                    "port's HDR layer (Linux, the Steam Deck) only."
+            : !on ? "Brighter highlights on an HDR display. Turn on HDR for the display showing the game first (Windows: "
+                    "Use HDR in the display settings; Steam Deck: HDR in the display settings, with an HDR TV or OLED screen)."
+                  : "Lights, glows and bright sky go above the picture's white on your HDR display; the rest looks as "
+                    "in SDR.";
+        if (toggleRow("HDR", s.hdr, help)) s_changed = true;
+        if (s.hdr && here && on) {
+            int peak = hdrPeakNits(), paper = hdrPaperNits();
+            if (percentRow("HDR highlights", peak,
+                           "How bright the brightest lights and glows get, in nits. Default: the display's peak (up to 1000).",
+                           400, 4000, 50, "%d NITS")) {
+                s.hdrPeak = peak;
+                s_changed = true;
+            }
+            if (percentRow("HDR paper white", paper,
+                           "The picture's white and these menus, in nits. Default: the brightness Windows gives SDR content "
+                           "on this display.",
+                           80, 500, 10, "%d NITS")) {
+                s.hdrPaper = paper;
+                s_changed = true;
+            }
+            if (s.hdrPeak > 0 || s.hdrPaper > 0) {
+                char resetHelp[200];
+                snprintf(resetHelp, sizeof resetHelp,
+                         "Back to the defaults: highlights at %d nits (the display's peak, up to 1000), paper white at "
+                         "%d nits (Windows' SDR brightness).",
+                         int(std::lround(s_hdrDisplay.peak)), int(std::lround(s_hdrDisplay.paper)));
+                if (buttonRow("Reset HDR", "DEFAULTS", resetHelp)) {
+                    s.hdrPeak = s.hdrPaper = 0;
+                    s_changed = true;
+                }
+            }
+        }
     }
     if (toggleRow("Dither pattern", s.gameDither,
                   "The game blends a dither pattern over the picture, made for the GameCube's 640x480. At higher "
@@ -2789,9 +3009,14 @@ void pageTouch() {
 void pageControls() {
     const auto rows = controlRows();
     finishCapture(rows);
+    if (finishKbmCapture()) s_changed = true;
     if (s_pendingCapture >= 0 && !acceptHeld()) {
         startCapture(s_pendingCapture);
         s_pendingCapture = -1;
+    }
+    if (s_kbmPending >= 0 && !acceptHeld() && !(SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK)) {
+        startKbmCapture(s_kbmPending);
+        s_kbmPending = -1;
     }
     if (s_pendingHotkey >= 0 && !acceptHeld()) {
         hotkeys::captureStart(s_pendingHotkey, s_padDevice);
@@ -2845,9 +3070,11 @@ void pageControls() {
                                   "Space crawl, H punch, E action, U weapon, N lowers it, F first person view, 1 / 2 items / weapons, Tab "
                                   "pause, Esc codec. Both: WASD move, Left Shift + WASD walk, I / J / K / L corner view, the "
                                   "mouse looks around in first person; in menus H or Enter confirms, Space or Backspace "
-                                  "cancels. GameCube keys: the GameCube buttons as bound below. The game's prompts show "
-                                  "the keys while you play with the keyboard.");
+                                  "cancels. Each key can be changed below (on the keyboard's page). GameCube keys: the "
+                                  "GameCube buttons as bound below. The game's prompts show the keys while you play "
+                                  "with the keyboard.");
         static const char* const kNames[] = {"LAYOUT B (KEYS + MOUSE)", "LAYOUT A (KEYBOARD)", "GAMECUBE KEYS"};
+        // (your own keys, set below, stay on top of either layout)
         const int cur = std::clamp(st.keyboardLayout, 0, 2);
         const int next = choiceStep(cur, 3, selector("kblayout", kNames[cur], cur > 0, cur < 2, sel), sel);
         if (next != cur) {
@@ -3065,27 +3292,50 @@ void pageControls() {
         ImGui::PopID();
     }
     if (!s_padDevice && settings::get().keyboardLayout != 2) {
-        // the Master Collection layouts are fixed (Konami's); GameCube keys can be bound below
-        const bool a = settings::get().keyboardLayout == 1;
+        // the Master Collection layouts (Konami's keys) with the player's own keys on top (input.cpp)
+        settings::Settings& st = settings::get();
+        const bool a = st.keyboardLayout == 1;
         heading(a ? "KEYBOARD: LAYOUT A" : "KEYBOARD AND MOUSE: LAYOUT B");
-        const char* const help = "Metal Gear Solid 2's Master Collection layout (Keyboard layout above). Choose GameCube "
-                                 "keys there to bind keys yourself.";
-        const std::pair<const char*, const char*> keys[] = {
-            {"Move / walk", "W A S D / LEFT SHIFT + W A S D"},
-            {"Crawl (a roll while running)", "SPACE"},
-            {"Punch", a ? "H" : "F"},
-            {"Action", "E"},
-            {"Weapon (hold to aim, let go to fire)", a ? "U" : "LEFT CLICK"},
-            {"First person view (hold)", a ? "F" : "WHEEL CLICK / C"},
-            {"Look around in first person", "MOUSE"},
-            {"Items: switch / window (hold)", a ? "1 / 9" : "Q"},
-            {"Weapons: switch / window (hold)", a ? "2 / 0" : "R"},
-            {"Corner view", "I J K L"},
-            {"Pause", a ? "TAB" : "2"},
-            {"Codec", a ? "ESC" : "1 / TAB"},
-            {"Menus: confirm / cancel", "H, ENTER / SPACE, BACKSPACE"},
-        };
-        for (const auto& [what, key] : keys) infoRow(what, key, help, kText);
+        if (toggleRow("Aim with the right mouse button", st.aimMouse,
+                      "As in Metal Gear Solid V: hold the right mouse button to raise the weapon, click the left "
+                      "one to fire; let go of the right button without firing to put the weapon down. The left "
+                      "button alone punches. Off: the Weapon key below (hold to aim, let go to fire)."))
+            s_changed = true;
+        const int count = settings::kKbmActionCount;
+        for (int i = 0; i < count; i++) {
+            if (st.aimMouse && (i == settings::KbmWeapon || i == settings::KbmLower)) continue;  // (the mouse has them)
+            ImGui::PushID(1000 + i);
+            const bool capturing = s_kbmCaptureRow == i || s_kbmPending == i;
+            std::string text;
+            if (capturing) {
+                text = "PRESS A KEY OR MOUSE BUTTON...";
+            } else {
+                for (int c : input::kbmInputs(i)) text += (text.empty() ? "" : " / ") + input::kbmInputLabel(c);
+                if (text.empty()) text = "-";
+            }
+            const bool own = !st.kbmBinds[size_t(i)].empty();
+            const bool idle = !rebindingNow();
+            const bool pressed = buttonRow(input::kbmActionLabel(i), text.c_str(),
+                                           "Enter or A (or a click), then the new key or mouse button. Delete or a "
+                                           "right-click on the row: nothing. Esc cancels.",
+                                           capturing ? kGold : own ? kAmber : kText);
+            const bool sel = s_rowSel[s_section] == s_row - 1;
+            if (pressed && idle) s_kbmPending = i;  // listens once the click / A / Enter is let go
+            if (idle && (ImGui::IsItemClicked(ImGuiMouseButton_Right) || (sel && s_in.clear))) {
+                input::kbmBind(i, 0);
+                s_changed = true;
+            }
+            ImGui::PopID();
+        }
+        infoRow("Menus: confirm / cancel", "H, ENTER / SPACE, BACKSPACE",
+                "In menus, the title and the codec these keys always confirm and cancel; the pause and codec keys "
+                "above close the codec.",
+                kText);
+        infoRow("Look around in first person", "MOUSE", "Mouse look speed and Raw mouse look above.", kText);
+        if (input::kbmCustomized() &&
+            buttonRow("Reset keys", a ? "LAYOUT A'S KEYS" : "LAYOUT B'S KEYS",
+                      "Back to the Master Collection layout's own keys (the layout chosen above)."))
+            input::kbmResetBindings(), s_changed = true;
         return;
     }
     heading("GAMECUBE CONTROLLER");
@@ -3562,6 +3812,7 @@ bool launcherFrame() {
     if (!ctx || !ctx->WithinFrameScope) return false;
     modsPoll();
     updatePoll();
+    hdrTick();  // (the launcher in HDR too)
     const float t = float(double(SDL_GetTicks()) / 1000.0);
     drawMenu(settings::get(), t);
     if (s_open) bindSelfTest();
@@ -3872,6 +4123,7 @@ void menuDraw() {
     settings::Settings& s = settings::get();
     modsPoll();
     updatePoll();
+    hdrTick();
     // button prompts follow the bindings (a controller connected, a rebind): checked twice a second
     {
         static u64 lastIconsTb = 0;

@@ -11,6 +11,7 @@
 //   * palettes: TMEM TLUT loads are remembered and bound to Aurora TLUT slots at draw time
 //   * EFB copies: source rect, destination size/format/address; display copies end the frame
 // Display lists are inlined by the CP model (hw/gx_fifo.cpp), so CALL_DL never arrives here.
+#include "dlss.h"
 #include "../sysinfo.h"
 #include "gx_bridge.h"
 
@@ -2205,6 +2206,12 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
         cfg.userPath = userPath.empty() ? cacheDir.c_str() : userPath.c_str();  // controller/keyboard bindings (input.json) too
     }
     cfg.desiredBackend = BACKEND_AUTO;
+    // R2_BACKEND=vulkan|d3d12|d3d11|metal (tests: Vulkan on Windows tries the Linux / Steam Deck HDR path)
+    if (const char* be = getenv("R2_BACKEND")) {
+        const std::string b = be;
+        cfg.desiredBackend = b == "vulkan" ? BACKEND_VULKAN : b == "d3d12" ? BACKEND_D3D12 : b == "d3d11" ? BACKEND_D3D11
+                             : b == "metal" ? BACKEND_METAL : BACKEND_AUTO;
+    }
     msaaCheckBegin();  // (a start with 4x MSAA that froze last time: off now)
     cfg.msaa = settings::get().msaa >= 4 ? 4 : 1;  // (WebGPU: 1 or 4 samples)
     cfg.vsync = false;  // the game paces itself on the emulated retrace
@@ -2304,6 +2311,7 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     promptTextUpdate();    // the MGS2 layout's prompts (prompt_text.cpp)
     static const char* backends[] = {"auto", "D3D11", "D3D12", "Metal", "Vulkan", "OpenGL", "OpenGL ES", "WebGPU", "null"};
     logf("gfx", "Aurora up: %s backend, window %ux%u", backends[info.backend], info.windowSize.width, info.windowSize.height);
+    dlss::init();  // (NVIDIA DLSS: Windows, Direct3D 12)
     sysinfo::logDisplay();
     input::init(true);  // (before the launcher: the controllers drive it)
     // the launcher; also when there is no usable disc (it asks for one: setting off or not)

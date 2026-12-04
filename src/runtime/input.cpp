@@ -16,6 +16,7 @@
 #include <dolphin/pad.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -879,32 +880,65 @@ void lowerWeapon(PADStatus& p, bool muted) {
 // while its button is held and fires when it is let go, so a weapon held ready would fire on putting
 // it away - its pause menu (F + M), the coolant spray and the blade.
 namespace {
-struct KbmKeys {
-    SDL_Scancode punch, first, weapon, items[2], weapons[2], pause, codec[2], lower;
-    bool mouse;  // the left click is the weapon and the wheel click first person (layout B)
-};
-// Layout A: punch H, first person F, weapon U, items 1 / 9, weapons 2 / 0, pause Tab, codec Esc,
-// lower the weapon N (the Master Collection's ready / unready)
-constexpr KbmKeys kLayoutA{SDL_SCANCODE_H,
-                           SDL_SCANCODE_F,
-                           SDL_SCANCODE_U,
-                           {SDL_SCANCODE_1, SDL_SCANCODE_9},
-                           {SDL_SCANCODE_2, SDL_SCANCODE_0},
-                           SDL_SCANCODE_TAB,
-                           {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_UNKNOWN},
-                           SDL_SCANCODE_N,
-                           false};
-// Layout B: punch F, first person C (or the wheel click), weapon the left click, items Q, weapons R,
-// pause 2, codec 1 / Tab, lower the weapon the right click
-constexpr KbmKeys kLayoutB{SDL_SCANCODE_F,
-                           SDL_SCANCODE_C,
-                           SDL_SCANCODE_UNKNOWN,
-                           {SDL_SCANCODE_Q, SDL_SCANCODE_UNKNOWN},
-                           {SDL_SCANCODE_R, SDL_SCANCODE_UNKNOWN},
-                           SDL_SCANCODE_2,
-                           {SDL_SCANCODE_1, SDL_SCANCODE_TAB},
-                           SDL_SCANCODE_UNKNOWN,
-                           true};
+using namespace settings;  // (the keyboard's actions: KbmId)
+// The actions the keyboard and mouse play (settings kbm_<name>: the player's own inputs, else the
+// layout's). An input: a scancode (> 0), or a mouse button: -1 left, -2 right, -3 middle, -6 / -7 the
+// side buttons (X1 / X2). (-4 / -5 are R2_KEY_SCRIPT's mouse motion.)
+constexpr int kMouseLeft = -1, kMouseRight = -2, kMouseMiddle = -3, kMouseX1 = -6, kMouseX2 = -7;
+using Inputs = std::array<int, 2>;  // (0: none)
+constexpr Inputs in(int a, int b = 0) { return {a, b}; }
+// Layout B (keyboard and mouse) and A (keyboard): Konami's manual for the Master Collection
+constexpr Inputs kDefaultsB[kKbmActionCount] = {
+    in(SDL_SCANCODE_W), in(SDL_SCANCODE_S), in(SDL_SCANCODE_A), in(SDL_SCANCODE_D), in(SDL_SCANCODE_LSHIFT),
+    in(SDL_SCANCODE_SPACE), in(SDL_SCANCODE_F), in(SDL_SCANCODE_E), in(kMouseLeft), in(SDL_SCANCODE_C, kMouseMiddle),
+    in(SDL_SCANCODE_Q), in(SDL_SCANCODE_R), in(SDL_SCANCODE_2), in(SDL_SCANCODE_1, SDL_SCANCODE_TAB), in(kMouseRight),
+    in(SDL_SCANCODE_I), in(SDL_SCANCODE_K), in(SDL_SCANCODE_J), in(SDL_SCANCODE_L)};
+constexpr Inputs kDefaultsA[kKbmActionCount] = {
+    in(SDL_SCANCODE_W), in(SDL_SCANCODE_S), in(SDL_SCANCODE_A), in(SDL_SCANCODE_D), in(SDL_SCANCODE_LSHIFT),
+    in(SDL_SCANCODE_SPACE), in(SDL_SCANCODE_H), in(SDL_SCANCODE_E), in(SDL_SCANCODE_U), in(SDL_SCANCODE_F),
+    in(SDL_SCANCODE_1, SDL_SCANCODE_9), in(SDL_SCANCODE_2, SDL_SCANCODE_0), in(SDL_SCANCODE_TAB), in(SDL_SCANCODE_ESCAPE),
+    in(SDL_SCANCODE_N), in(SDL_SCANCODE_I), in(SDL_SCANCODE_K), in(SDL_SCANCODE_J), in(SDL_SCANCODE_L)};
+
+std::string inputName(int code) {
+    switch (code) {
+    case kMouseLeft: return "Mouse Left";
+    case kMouseRight: return "Mouse Right";
+    case kMouseMiddle: return "Mouse Middle";
+    case kMouseX1: return "Mouse X1";
+    case kMouseX2: return "Mouse X2";
+    }
+    const char* n = code > 0 ? SDL_GetScancodeName(SDL_Scancode(code)) : "";
+    return n ? n : "";
+}
+
+int inputFromName(const std::string& name) {
+    if (name == "Mouse Left") return kMouseLeft;
+    if (name == "Mouse Right") return kMouseRight;
+    if (name == "Mouse Middle") return kMouseMiddle;
+    if (name == "Mouse X1") return kMouseX1;
+    if (name == "Mouse X2") return kMouseX2;
+    return int(SDL_GetScancodeFromName(name.c_str()));  // (0 = SDL_SCANCODE_UNKNOWN)
+}
+
+// what an action plays: the player's binding if set ("none": nothing), else the layout's
+Inputs bound(int action) {
+    const auto& st = settings::get();
+    const std::string& own = st.kbmBinds[size_t(action)];
+    if (own.empty()) return (st.keyboardLayout == 1 ? kDefaultsA : kDefaultsB)[action];
+    Inputs r{0, 0};
+    if (own == "none") return r;
+    size_t n = 0, at = 0;
+    while (at <= own.size() && n < 2) {
+        const size_t comma = own.find(',', at);
+        std::string part = own.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+        while (!part.empty() && part.front() == ' ') part.erase(part.begin());
+        while (!part.empty() && part.back() == ' ') part.pop_back();
+        if (const int c = inputFromName(part)) r[n++] = c;
+        if (comma == std::string::npos) break;
+        at = comma + 1;
+    }
+    return r;
+}
 constexpr float kWalk = 0.4f;  // Left Shift: the stick's share (Snake walks)
 // first-person view: the game turns 38 units (of 4096 a circle) a frame at a clamped stick of 59 and in
 // proportion below (measured, gyro.cpp); the mouse moves 0.5 units a count at 100%
@@ -1002,6 +1036,40 @@ int takeLook(float& acc) {
     return c;
 }
 
+// Aim with the right mouse button (setting aim_mouse; issue #33, as in Metal Gear Solid V): the right
+// button held raises the weapon (the game's weapon button held), a left click fires (the weapon button
+// let go for 4 frames - The Twin Snakes fires on letting go - then held again while the right button
+// still is), the right button let go without a shot puts the weapon down (the lower step: Y with the
+// weapon held, lowerWeapon). The left button without the right one punches. Returns the game's buttons.
+u16 aimWithMouse(bool rmb, bool lmb, bool active) {
+    static bool rmbWas = false, lmbWas = false;
+    static int fireFrames = 0;  // frames the weapon button is still let go after a shot
+    u16 b = 0;
+    const bool lmbPressed = lmb && !lmbWas;
+    static int lines = 0;
+    if (rmb) {
+        if (lmbPressed && fireFrames == 0) {
+            fireFrames = 4;
+            if (lines++ < 40) logf("input", "aim with the mouse: fire (the weapon button let go 4 frames)");
+        }
+        if (fireFrames > 0) fireFrames--;
+        else b |= PAD_BUTTON_A;
+    } else {
+        if (rmbWas && fireFrames == 0 && active) {
+            b |= PAD_BUTTON_A;  // (held this one frame more: lowerWeapon takes the press from here)
+            s_kbmLower = true;
+        }
+        fireFrames = 0;
+        if (lmb) b |= PAD_BUTTON_B;  // punch
+    }
+    rmbWas = rmb;
+    lmbWas = lmb;
+    return b;
+}
+
+}  // namespace
+void kbmBind(int action, int code);
+namespace {
 // port 1 from the keyboard and mouse; padActive: the controller was used this poll
 void kbmApply(PADStatus& p, bool muted, bool padActive) {
     const auto& st = settings::get();
@@ -1014,6 +1082,23 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
                                                                : "Master Collection layout B (keyboard and mouse)");
     }
     scriptKeyEvents();
+    // R2_KBM_BIND="<action>=<key>,..." (tests): bound as the menu binds (kbmBind), once
+    static bool bindTest = false;
+    if (!bindTest) {
+        bindTest = true;
+        if (const char* e = getenv("R2_KBM_BIND")) {
+            std::string all = e;
+            for (size_t at = 0; at < all.size();) {
+                const size_t comma = all.find(',', at), eq = all.find('=', at);
+                const std::string item = all.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+                if (eq != std::string::npos && eq < (comma == std::string::npos ? all.size() : comma))
+                    for (int i = 0; i < settings::kKbmActionCount; i++)
+                        if (item.substr(0, eq - at) == settings::kKbmActionKeys[i]) kbmBind(i, inputFromName(item.substr(eq - at + 1)));
+                if (comma == std::string::npos) break;
+                at = comma + 1;
+            }
+        }
+    }
     float mdx = 0.f, mdy = 0.f;
     const SDL_MouseButtonFlags mb = SDL_GetRelativeMouseState(&mdx, &mdy);  // (also gathers the motion since the last poll)
     if (applied == 2) {
@@ -1021,7 +1106,8 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
         setRelative(false);
         return;
     }
-    const KbmKeys& k = applied == 1 ? kLayoutA : kLayoutB;
+    Inputs k[kKbmActionCount];
+    for (int i = 0; i < kKbmActionCount; i++) k[i] = bound(i);
     SDL_Window* win = aurora_get_window();
     const bool focus = win && SDL_GetKeyboardFocus() == win;
     const bool* ks = SDL_GetKeyboardState(nullptr);
@@ -1038,15 +1124,25 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
         mdx = mdy = 0.f;
     }
     const bool lmb = button(-1, SDL_BUTTON_LMASK), mmb = button(-3, SDL_BUTTON_MMASK), rmb = button(-2, SDL_BUTTON_RMASK);
-    static const SDL_Scancode kWatched[] = {SDL_SCANCODE_W,      SDL_SCANCODE_A,      SDL_SCANCODE_S,         SDL_SCANCODE_D,
-                                            SDL_SCANCODE_SPACE,  SDL_SCANCODE_E,      SDL_SCANCODE_RETURN,    SDL_SCANCODE_BACKSPACE,
-                                            SDL_SCANCODE_I,      SDL_SCANCODE_J,      SDL_SCANCODE_K,         SDL_SCANCODE_L,
-                                            SDL_SCANCODE_LSHIFT, SDL_SCANCODE_KP_ENTER};
-    bool used = lmb || mmb || std::fabs(mdx) + std::fabs(mdy) > 3.f;
+    const bool x1 = button(kMouseX1, SDL_BUTTON_X1MASK), x2 = button(kMouseX2, SDL_BUTTON_X2MASK);
+    // an input held: a key, or a mouse button
+    auto inHeld = [&](int c) {
+        switch (c) {
+        case 0: return false;
+        case kMouseLeft: return lmb;
+        case kMouseRight: return rmb;
+        case kMouseMiddle: return mmb;
+        case kMouseX1: return x1;
+        case kMouseX2: return x2;
+        }
+        return key(SDL_Scancode(c));
+    };
+    auto held = [&](int a) { return inHeld(k[a][0]) || inHeld(k[a][1]); };
+    static const SDL_Scancode kWatched[] = {SDL_SCANCODE_RETURN, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_KP_ENTER, SDL_SCANCODE_H,
+                                            SDL_SCANCODE_SPACE};
+    bool used = lmb || mmb || rmb || std::fabs(mdx) + std::fabs(mdy) > 3.f;
     for (SDL_Scancode sc : kWatched) used |= key(sc);
-    for (SDL_Scancode sc : {k.punch, k.first, k.weapon, k.items[0], k.items[1], k.weapons[0], k.weapons[1], k.pause, k.codec[0],
-                            k.codec[1], k.lower, SDL_SCANCODE_H})
-        used |= key(sc);
+    for (int i = 0; i < kKbmActionCount; i++) used |= held(i);
     if (used != padActive && (used || padActive)) {
         const bool now = used;
         if (now != s_kbmActive) {
@@ -1065,12 +1161,12 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     // menu had (Esc closes it: still held after, it is no codec press)
     static bool pauseWas = false, codecWas = false;
     const bool alt = focus && (SDL_GetModState() & SDL_KMOD_ALT);
-    const bool pause = !alt && key(k.pause), codecKey = !alt && (key(k.codec[0]) || key(k.codec[1]));
+    const bool pause = !alt && held(KbmPause), codecKey = !alt && held(KbmCodec);
     const bool pausePressed = pause && !pauseWas, codecPressed = codecKey && !codecWas;
     pauseWas = pause;
     codecWas = codecKey;
     static bool lowerWas = false;  // the lower key: a press (lowerWeapon)
-    const bool lower = key(k.lower) || (k.mouse && rmb);
+    const bool lower = !st.aimMouse && held(KbmLower);
     if (lower && !lowerWas && s_kbmActive) s_kbmLower = true;
     lowerWas = lower;
     if (p.err != PAD_ERR_NONE) {  // (no controller: the keyboard is port 1's, the menu open or not)
@@ -1080,13 +1176,13 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     if (menu) return;  // (the menu has them; port 1 is left alone)
     // WASD: the control stick (a diagonal as a stick's full push there: the game clamps it to 39, 39 of
     // its circle, and Run on diagonals squares it so Snake runs - hle_game.cpp), Left Shift walks
-    float x = float(key(SDL_SCANCODE_D)) - float(key(SDL_SCANCODE_A)), y = float(key(SDL_SCANCODE_W)) - float(key(SDL_SCANCODE_S));
+    float x = float(held(KbmRight)) - float(held(KbmLeft)), y = float(held(KbmUp)) - float(held(KbmDown));
     if (x != 0.f || y != 0.f) {
-        const float n = std::sqrt(x * x + y * y), m = key(SDL_SCANCODE_LSHIFT) ? kWalk : 1.f;
+        const float n = std::sqrt(x * x + y * y), m = held(KbmWalk) ? kWalk : 1.f;
         p.stickX = stickRaw(x / n * m, kStickMax);
         p.stickY = stickRaw(y / n * m, kStickMax);
     }
-    const float cx = float(key(SDL_SCANCODE_L)) - float(key(SDL_SCANCODE_J)), cy = float(key(SDL_SCANCODE_I)) - float(key(SDL_SCANCODE_K));
+    const float cx = float(held(KbmCamRight)) - float(held(KbmCamLeft)), cy = float(held(KbmCamUp)) - float(held(KbmCamDown));
     if (cx != 0.f || cy != 0.f) {
         p.substickX = stickRaw(cx, kSubMax);
         p.substickY = stickRaw(cy, kSubMax);
@@ -1108,16 +1204,17 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     if (muted) return;
     u16 b = 0;
     if (play) {
-        if (key(SDL_SCANCODE_SPACE)) b |= PAD_BUTTON_X;  // crawl
-        if (key(k.punch)) b |= PAD_BUTTON_B;
-        if (key(SDL_SCANCODE_E)) b |= PAD_BUTTON_Y;  // action
-        if (key(k.weapon) || (k.mouse && lmb)) b |= PAD_BUTTON_A;
-        if (key(k.first) || (k.mouse && mmb)) b |= PAD_TRIGGER_Z;
-        if (key(k.items[0]) || key(k.items[1])) {
+        if (held(KbmCrawl)) b |= PAD_BUTTON_X;
+        if (held(KbmPunch)) b |= PAD_BUTTON_B;
+        if (held(KbmUse)) b |= PAD_BUTTON_Y;
+        if (st.aimMouse) b |= aimWithMouse(rmb, lmb, s_kbmActive);
+        else if (held(KbmWeapon)) b |= PAD_BUTTON_A;
+        if (held(KbmFirst)) b |= PAD_TRIGGER_Z;
+        if (held(KbmItems)) {
             b |= PAD_TRIGGER_L;
             p.triggerLeft = 200;
         }
-        if (key(k.weapons[0]) || key(k.weapons[1])) {
+        if (held(KbmWeapons)) {
             b |= PAD_TRIGGER_R;
             p.triggerRight = 200;
         }
@@ -1156,6 +1253,72 @@ void pausePress() {
 
 bool kbmPromptsInUse() { return settings::get().keyboardLayout != 2 && s_kbmActive; }
 int kbmLayout() { return settings::get().keyboardLayout == 1 ? 1 : 0; }
+
+// --- the keyboard's bindings, for the menu and the prompts ---------------------------------------
+using settings::kKbmActionCount;
+const char* kbmActionLabel(int action) {
+    static const char* const kLabels[kKbmActionCount] = {
+        "Move up",       "Move down",          "Move left", "Move right",        "Walk (hold with moving)",
+        "Crawl",         "Punch",              "Action",    "Weapon (hold to aim, let go to fire)",
+        "First person view (hold)",            "Items: switch / window (hold)",     "Weapons: switch / window (hold)",
+        "Pause",         "Codec",              "Lower the weapon", "Corner view up", "Corner view down",
+        "Corner view left", "Corner view right"};
+    return action >= 0 && action < kKbmActionCount ? kLabels[action] : "";
+}
+
+std::vector<int> kbmInputs(int action) {
+    std::vector<int> v;
+    if (action < 0 || action >= kKbmActionCount) return v;
+    for (int c : bound(action))
+        if (c) v.push_back(c);
+    return v;
+}
+
+std::string kbmInputName(int code) { return inputName(code); }
+
+// a key's or button's name for the menu: upper case, short
+std::string kbmInputLabel(int code) {
+    switch (code) {
+    case kMouseLeft: return "LEFT CLICK";
+    case kMouseRight: return "RIGHT CLICK";
+    case kMouseMiddle: return "WHEEL CLICK";
+    case kMouseX1: return "MOUSE 4";
+    case kMouseX2: return "MOUSE 5";
+    }
+    std::string n = inputName(code);
+    for (char& c : n) c = char(toupper(static_cast<unsigned char>(c)));
+    return n;
+}
+
+// (a key or button bound here leaves the other actions that had it: one key, one action)
+void kbmBind(int action, int code) {
+    if (action < 0 || action >= kKbmActionCount) return;
+    auto& binds = settings::get().kbmBinds;
+    if (code)
+        for (int i = 0; i < kKbmActionCount; i++) {
+            if (i == action) continue;
+            const Inputs had = bound(i);
+            if (had[0] != code && had[1] != code) continue;
+            std::string rest;
+            for (int c : had)
+                if (c && c != code) rest += (rest.empty() ? "" : ", ") + inputName(c);
+            binds[size_t(i)] = rest.empty() ? std::string("none") : rest;
+            logf("input", "keyboard: %s no longer on %s", kbmActionLabel(i), inputName(code).c_str());
+        }
+    binds[size_t(action)] = code ? inputName(code) : std::string("none");
+    logf("input", "keyboard: %s -> %s", kbmActionLabel(action), code ? binds[size_t(action)].c_str() : "nothing");
+}
+
+void kbmResetBindings() {
+    for (auto& b : settings::get().kbmBinds) b.clear();
+    logf("input", "keyboard: the layout's keys again");
+}
+
+bool kbmCustomized() {
+    for (const auto& b : settings::get().kbmBinds)
+        if (!b.empty()) return true;
+    return false;
+}
 
 bool mgs2LayoutInUse() { return settings::get().buttonLayout == 0 && s_physValid; }
 

@@ -734,13 +734,20 @@ void hle_MakeProjection(Ctx& c) {
     const double a = s_gameAspect;
     const double sx = c.f[2], sy = c.f[3];
     if (a > 4.0 / 3.0 + 0.01 && sx > 0.0 && sy > 0.0 && std::fabs(sx / sy - 0.75) < 0.005) {
-        const double k = (4.0 / 3.0) / a;
-        c.f[2] = sx * k;
-        c.f[4] *= k;
+        // 16:9 and wider: the 4:3 view widened to the display's aspect. Narrower widescreen (16:10,
+        // issue #44): 16:9's view across and more of it up and down, as native widescreen games do
+        // (widened only by the aspect, 16:10 showed less at the sides than 16:9).
+        const double wide = 16.0 / 9.0;
+        const double kx = (4.0 / 3.0) / std::max(a, wide), ky = std::min(a / wide, 1.0);
+        c.f[2] = sx * kx;
+        c.f[4] *= kx;
+        c.f[3] = sy * ky;
+        c.f[5] *= ky;
         gfx::noteWidenedAspect(float(a));
         static int logged = 0;
         if (logged++ < 6)
-            logf("wide", "view projection for %.4f (from %08X): horizontal scale %.4f -> %.4f", a, c.lr, sx, c.f[2]);
+            logf("wide", "view projection for %.4f (from %08X): horizontal scale %.4f -> %.4f, vertical %.4f -> %.4f", a, c.lr,
+                 sx, c.f[2], sy, c.f[3]);
     }
     orig(c);
 }

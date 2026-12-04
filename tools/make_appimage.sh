@@ -33,6 +33,14 @@ mkdir -p "$app/usr/bin" "$app/usr/lib" "$app/usr/share/mgs-snakes" "$app/usr/sha
 # the program, without its DWARF (the dynamic symbols stay: crash call stacks)
 objcopy --strip-debug "$exe" "$app/usr/bin/mgs_snakes"
 patchelf --set-rpath '$ORIGIN/../lib' "$app/usr/bin/mgs_snakes"
+# HDR on Vulkan: the port's own Vulkan layer and its manifest next to the program (main.cpp points
+# the Vulkan loader at them; src/vk_hdr_layer)
+if [ -f "$build/libtsr_hdr_layer.so" ] && [ -f "$build/tsr_hdr_layer.json" ]; then
+    objcopy --strip-debug "$build/libtsr_hdr_layer.so" "$app/usr/bin/libtsr_hdr_layer.so"
+    cp "$build/tsr_hdr_layer.json" "$app/usr/bin/tsr_hdr_layer.json"
+else
+    echo "warning: no HDR layer (libtsr_hdr_layer.so) in $build: the AppImage gets no HDR on Vulkan" >&2
+fi
 
 # the libraries built here (SDL3, Dawn, ... when shared) and the system's that a desktop may lack
 # or have in another version (libpng, FreeType and its compressors); not the C library, libm,

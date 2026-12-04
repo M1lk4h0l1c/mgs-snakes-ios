@@ -213,6 +213,44 @@
       "defaults": { "crt_gamma": "100" }
     },
     {
+      "id": "hdr", "label": "HDR", "group": "Display",
+      "help": "Windows, on a display with Use HDR on: lights, glows and bright sky go above the picture's white. Elsewhere the picture stays SDR.",
+      "choices": [
+        { "label": "Off", "set": { "hdr": "0" } },
+        { "label": "On", "set": { "hdr": "1" } }
+      ],
+      "defaults": { "hdr": "0" }
+    },
+    {
+      "id": "hdr_peak", "label": "HDR highlights", "group": "Display",
+      "help": "How bright the brightest lights and glows get, in nits. The display's: its peak, up to 1000.",
+      "choices": [
+        { "label": "The display's", "set": { "hdr_peak": "0" } },
+        { "label": "400 nits", "set": { "hdr_peak": "400" } },
+        { "label": "600 nits", "set": { "hdr_peak": "600" } },
+        { "label": "800 nits", "set": { "hdr_peak": "800" } },
+        { "label": "1000 nits", "set": { "hdr_peak": "1000" } },
+        { "label": "1500 nits", "set": { "hdr_peak": "1500" } },
+        { "label": "2000 nits", "set": { "hdr_peak": "2000" } },
+        { "label": "4000 nits", "set": { "hdr_peak": "4000" } }
+      ],
+      "defaults": { "hdr_peak": "0" }
+    },
+    {
+      "id": "hdr_paper", "label": "HDR paper white", "group": "Display",
+      "help": "The picture's white and the menus, in nits. Windows': the brightness Windows gives SDR content on that display.",
+      "choices": [
+        { "label": "Windows'", "set": { "hdr_paper": "0" } },
+        { "label": "100 nits", "set": { "hdr_paper": "100" } },
+        { "label": "150 nits", "set": { "hdr_paper": "150" } },
+        { "label": "200 nits", "set": { "hdr_paper": "200" } },
+        { "label": "250 nits", "set": { "hdr_paper": "250" } },
+        { "label": "300 nits", "set": { "hdr_paper": "300" } },
+        { "label": "400 nits", "set": { "hdr_paper": "400" } }
+      ],
+      "defaults": { "hdr_paper": "0" }
+    },
+    {
       "id": "game_dither", "label": "Dither pattern", "group": "Display",
       "help": "The game's dither pattern, made for 640x480: at higher resolutions it shows as a grid over smooth gradients.",
       "choices": [
@@ -326,6 +364,15 @@
         { "label": "Off", "set": { "mouse_raw": "0" } }
       ],
       "defaults": { "mouse_raw": "1" }
+    },
+    {
+      "id": "aim_mouse", "label": "Aim with the right mouse button", "group": "Controls",
+      "help": "As in Metal Gear Solid V: hold the right mouse button to raise the weapon, left click to fire; let go without firing to put it down. The left button alone punches. Off: the weapon key (hold to aim, let go to fire).",
+      "choices": [
+        { "label": "Off", "set": { "aim_mouse": "0" } },
+        { "label": "On", "set": { "aim_mouse": "1" } }
+      ],
+      "defaults": { "aim_mouse": "0" }
     },
     {
       "id": "trigger_quick", "label": "Quick change on taps", "group": "Controls",

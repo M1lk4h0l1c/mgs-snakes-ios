@@ -117,10 +117,18 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "keyboard_layout") s.keyboardLayout = value == "gamecube" ? 2 : value == "mc_a" ? 1 : 0;
     else if (key == "mouse_speed") s.mouseSpeed = std::clamp(n, 25, 400);
     else if (key == "mouse_raw") s.mouseRaw = parseBool(value);
+    else if (key == "aim_mouse") s.aimMouse = parseBool(value);
+    else if (key.rfind("kbm_", 0) == 0) {
+        for (int i = 0; i < kKbmActionCount; i++)
+            if (key.compare(4, std::string::npos, kKbmActionKeys[i]) == 0) s.kbmBinds[size_t(i)] = value;
+    }
     else if (key == "trigger_quick") s.triggerQuick = parseBool(value);
     else if (key == "tile_menus") s.tileMenus = parseBool(value);
     else if (key == "game_dither") s.gameDither = parseBool(value);
     else if (key == "crt_gamma") s.crtGamma = std::clamp(n, 0, 200);
+    else if (key == "hdr") s.hdr = parseBool(value);
+    else if (key == "hdr_peak") s.hdrPeak = n <= 0 ? 0 : std::clamp(n, 400, 4000);
+    else if (key == "hdr_paper") s.hdrPaper = n <= 0 ? 0 : std::clamp(n, 80, 500);
     else if (key == "color_correction") s.crtGamma = parseBool(value) ? 100 : 0;  // (its first form: on / off)
     else if (key == "volume") s.volume = n < 0 ? 0 : n > 100 ? 100 : n;
     else if (key == "background_audio") s.backgroundAudio = parseBool(value);
@@ -281,20 +289,22 @@ void load() {
 // every setting on one line, for the session log
 std::string summary() {
     const Settings& s = s_settings;
+    int ownKeys = 0;
+    for (const auto& k : s.kbmBinds) ownKeys += k.empty() ? 0 : 1;
     char b[4096];
     snprintf(b, sizeof b,
-             "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d "
+             "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d hdr=%d hdr_peak=%d hdr_paper=%d "
              "show_fps=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d language=%s controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
-             "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d mouse_raw=%d trigger_quick=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_account=%s ra_notifications=%d ra_encore=%d",
+             "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d mouse_raw=%d aim_mouse=%d kbm_own=%d trigger_quick=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_account=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.fullCpuSpeed, s.hudEdges,
-             s.tileMenus, s.gameDither, s.crtGamma, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc,
+             s.tileMenus, s.gameDither, s.crtGamma, s.hdr, s.hdrPeak, s.hdrPaper, s.showFps, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc,
              kLanguageNames[std::clamp(s.language, 0, kLanguageCount - 1)], s.controllerPort,
              kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
              s.fastDisc, s.invincible, s.passTorture, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
              s.customTextures,
              s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
-             keyboardLayoutName(s.keyboardLayout), lowerWeaponName(s.lowerWeapon), s.mouseSpeed, s.mouseRaw, s.triggerQuick, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, s.diagonalRun, gyroModeName(s.gyroMode),
+             keyboardLayoutName(s.keyboardLayout), lowerWeaponName(s.lowerWeapon), s.mouseSpeed, s.mouseRaw, s.aimMouse, ownKeys, s.triggerQuick, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, s.diagonalRun, gyroModeName(s.gyroMode),
              s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.touchControls, s.touchSize, s.touchOpacity,
              s.touchLayout.empty() ? "default" : "arranged", s.stateSlot, s.achievements, s.raUser.empty() ? "-" : "set",  // (no account name: players attach the log)
              s.raNotifications, s.raEncore);
@@ -361,6 +371,11 @@ bool save() {
     fprintf(f, "mouse_speed=%d\n", s.mouseSpeed);
     fprintf(f, "# 1: the mouse turns the first-person view directly (no top speed); 0: through the game's stick\n");
     fprintf(f, "mouse_raw=%d\n", s.mouseRaw);
+    fprintf(f, "# the right mouse button aims and the left click fires (punches without aiming), as in MGS V\n");
+    fprintf(f, "aim_mouse=%d\n", s.aimMouse);
+    fprintf(f, "# keyboard and mouse: your own keys for the Master Collection layouts' actions (empty: the layout's;\n");
+    fprintf(f, "# SDL's key names, Mouse Left / Right / Middle / X1 / X2, two with a comma, none for nothing)\n");
+    for (int i = 0; i < kKbmActionCount; i++) fprintf(f, "kbm_%s=%s\n", kKbmActionKeys[i], s.kbmBinds[size_t(i)].c_str());
     fprintf(f, "# 1: a short pull of a trigger quick-changes the item / weapon, a held one opens the window (its click is not passed on in play); 0: a full pull clicks, as on the GameCube\n");
     fprintf(f, "trigger_quick=%d\n", s.triggerQuick);
     fprintf(f, "# a drawn weapon put down without firing by a stick click (the Master Collection's L3): off, l3, r3, both\n");
@@ -370,6 +385,10 @@ bool save() {
     fprintf(f, "game_dither=%d\n", s.gameDither);
     fprintf(f, "# CRT gamma correction, percent: gamma and colors closer to a CRT TV's; 100 the full filter, 0 off, up to 200\n");
     fprintf(f, "crt_gamma=%d\n", s.crtGamma);
+    fprintf(f, "# HDR output (Windows, a display in HDR mode): highlights and paper white in nits, 0 = the display's\n");
+    fprintf(f, "hdr=%d\n", s.hdr);
+    fprintf(f, "hdr_peak=%d\n", s.hdrPeak);
+    fprintf(f, "hdr_paper=%d\n", s.hdrPaper);
     fprintf(f, "# master volume 0..100\n");
     fprintf(f, "volume=%d\n", s.volume);
     fprintf(f, "background_audio=%d\n", s.backgroundAudio);
