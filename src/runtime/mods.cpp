@@ -318,6 +318,14 @@ std::string texturesDir() {
 #endif
 }
 
+// Texture pack folder names, most fitting first: the release's game ID, GGS, the other releases'
+static std::vector<std::string> packIds() {
+    std::vector<std::string> v{currentGameId(), "GGS"};
+    for (const char* id : {"GGSEA4", "GGSPA4", "GGSJA4"})
+        if (v[0] != id) v.push_back(id);
+    return v;
+}
+
 std::vector<std::string> packFolders(const std::string& root) {
     std::vector<std::string> out;
     std::error_code ec;
@@ -329,15 +337,22 @@ std::vector<std::string> packFolders(const std::string& root) {
             if (ieq(o, s.c_str())) return;
         out.push_back(s);
     };
-    if (fs::is_directory(r / "GGSEA4", ec)) add(r / "GGSEA4");
-    else if (fs::is_directory(r / "GGS", ec)) add(r / "GGS");
-    // marker files: <root>/<pack>/.../GGSEA4.txt (or GGS.txt, all.txt) claims <root>/<pack>
+    // the release's own folder (<ID>: GGSEA4, GGSPA4, GGSJA4), else GGS (every release), else another
+    // release's: the textures are the same pictures, matched by their contents
+    for (const std::string& id : packIds())
+        if (fs::is_directory(r / u8(id), ec)) {
+            add(r / u8(id));
+            break;
+        }
+    // marker files: <root>/<pack>/.../<ID>.txt (or GGS.txt, all.txt) claims <root>/<pack>
     for (fs::recursive_directory_iterator it(r, fs::directory_options::skip_permission_denied, ec), end; it != end;
          it.increment(ec)) {
         if (ec) break;
         if (!it->is_regular_file(ec)) continue;
         const std::string name = str(it->path().filename());
-        if (!ieq(name, "GGSEA4.txt") && !ieq(name, "GGS.txt") && !ieq(name, "all.txt")) continue;
+        bool marker = ieq(name, "all.txt");
+        for (const std::string& id : packIds()) marker |= ieq(name, (id + ".txt").c_str());
+        if (!marker) continue;
         const fs::path rel = it->path().lexically_relative(r);
         if (std::distance(rel.begin(), rel.end()) < 2) continue;  // a marker in the root itself
         add(r / *rel.begin());
@@ -355,9 +370,10 @@ FolderKind textureFolderKind(const std::string& dir, std::string* packDir) {
         return kind;
     };
     const std::string name = str(p.filename());
-    if (ieq(name, "GGSEA4") || ieq(name, "GGS")) return found(p, FolderKind::Pack);
-    if (fs::is_directory(p / "GGSEA4", ec)) return found(p / "GGSEA4", FolderKind::HoldsPack);
-    if (fs::is_directory(p / "GGS", ec)) return found(p / "GGS", FolderKind::HoldsPack);
+    for (const std::string& id : packIds())
+        if (ieq(name, id.c_str())) return found(p, FolderKind::Pack);
+    for (const std::string& id : packIds())
+        if (fs::is_directory(p / u8(id), ec)) return found(p / u8(id), FolderKind::HoldsPack);
     return found(p, FolderKind::Other);
 }
 

@@ -134,7 +134,7 @@ void startWrite(int slot) {
     Header h{};
     memcpy(h.magic, "R2ST", 4);
     h.version = kVersion;
-    memcpy(h.game, "GGSEA4", 6);
+    memcpy(h.game, regionId(), 6);
     h.exeBase = lay.exeBase;
     h.exeHash = lay.exeHash;
     h.guestBase = lay.guestBase;
@@ -188,7 +188,7 @@ bool readState(int slot) {
     }
     fclose(f);
     const HostLayout lay = hostLayout();
-    if (!ok || h.version != kVersion || memcmp(h.game, "GGSEA4", 6) != 0) {
+    if (!ok || h.version != kVersion || memcmp(h.game, regionId(), 6) != 0) {
         snprintf(buf, sizeof buf, "STATE %d CANNOT BE READ", slot);
         s_error = buf;
         return false;
@@ -232,7 +232,7 @@ void finishWrites() { finishWrite(); }
 
 std::string slotPath(int slot) {
     char name[32];
-    snprintf(name, sizeof name, "/GGSEA4_slot%d.r2s", slot);
+    snprintf(name, sizeof name, "/%.6s_slot%d.r2s", currentGameId().c_str(), slot);
     return stateDir() + name;
 }
 

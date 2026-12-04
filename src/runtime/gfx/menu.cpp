@@ -1207,6 +1207,21 @@ void pageGame(settings::Settings& s) {
             s_changed = true;
         }
     }
+    {
+        const bool sel = rowBegin("Language",
+                                  "The language of the game's text and subtitles: menus, codec calls, cutscenes. The game "
+                                  "picks it as it starts, so a change applies from the next start. The voices are English. "
+                                  "As on the disc: the release's own (USA and Europe English, Japan Japanese).");
+        static const char* const kNames[] = {"AS ON THE DISC", "ENGLISH", "FRENCH", "GERMAN", "ITALIAN", "SPANISH", "JAPANESE"};
+        static_assert(std::size(kNames) == settings::kLanguageCount);
+        const int n = settings::kLanguageCount;
+        const int cur = std::clamp(s.language, 0, n - 1);
+        const int next = choiceStep(cur, n, selector("language", kNames[cur], cur > 0, cur < n - 1, sel), sel);
+        if (next != cur) {
+            s.language = next;
+            s_changed = true;
+        }
+    }
     if (toggleRow("Show launcher at start", s.launcher,
                   s_launcher ? "Off: from the next start Twin Snakes Recomp goes straight into the game. The launcher comes back "
                                "with this switch in the in-game menu (F1 or the controller's Back)."
@@ -1893,8 +1908,8 @@ std::string fitText(const std::string& text, float w) {
 // A opens a folder (or picks "Use this folder"), X / Backspace goes up, B / Esc goes back.
 struct BrowseEntry {
     std::string name, path;
-    bool pack = false;  // named GGSEA4 / GGS, or holding such a folder
-    // the disc browser's image files: The Twin Snakes (USA) or not, and what it is / why not
+    bool pack = false;  // named GGSEA4 / GGSPA4 / GGSJA4 / GGS, or holding such a folder
+    // the disc browser's image files: The Twin Snakes (a release this build runs) or not, and what it is / why not
     bool file = false, ok = false;
     int disc = -1;  // (ok: 0 disc 1, 1 disc 2)
     std::string help;
@@ -2018,8 +2033,8 @@ void browseOpen(const std::string& dir) {
     case mods::FolderKind::Pack: s_browseNote = "This is a texture pack folder: its textures load."; break;
     case mods::FolderKind::HoldsPack: s_browseNote = "Holds a texture pack: " + pack + " loads."; break;
     default:
-        s_browseNote = "No GGSEA4 folder here: open your pack's folder, or use this one only if the pack's files are "
-                       "inside it.";
+        s_browseNote = "No GGSEA4 folder here (or GGSPA4, GGSJA4, GGS): open your pack's folder, or use this one only "
+                       "if the pack's files are inside it.";
         break;
     }
 }
@@ -2405,11 +2420,13 @@ void pageDisc() {
         discPageClose();
     ImGui::Dummy(ImVec2(0, 8.f * s_ui));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(kDim));
-    ImGui::TextWrapped("Twin Snakes Recomp plays from your own disc images of Metal Gear Solid: The Twin Snakes for the "
-                       "GameCube (USA, GGSEA4, revision 0): .iso, .gcm, .rvz, .wia or .gcz files, as Dolphin uses them. The game "
-                       "starts from disc 1 and asks for disc 2 near the middle of the story; Twin Snakes Recomp changes to "
-                       "it by itself. The two can be in different folders. Choose them once; Twin Snakes Recomp remembers "
-                       "where they are.");
+    const std::string about =
+        "Twin Snakes Recomp plays from your own disc images of Metal Gear Solid: The Twin Snakes for the GameCube (" +
+        regionList() +
+        "; revision 0): .iso, .gcm, .rvz, .wia or .gcz files, as Dolphin uses them. The game starts from disc 1 and asks "
+        "for disc 2 near the middle of the story; Twin Snakes Recomp changes to it by itself. The two can be in different "
+        "folders, but must be of the same release. Choose them once; Twin Snakes Recomp remembers where they are.";
+    ImGui::TextWrapped("%s", about.c_str());
     ImGui::PopStyleColor();
 }
 
@@ -2489,7 +2506,7 @@ void pageBrowse(settings::Settings& s) {
         if (e.file) continue;
         ImGui::PushID(int(i));
         if (folderRow(e.name.c_str(), e.pack ? "TEXTURE PACK" : "OPEN",
-                      e.pack ? "A Twin Snakes texture pack (GGSEA4): open it, then Use this folder." : "Open this folder.",
+                      e.pack ? "A Twin Snakes texture pack (GGSEA4, GGSPA4, GGSJA4 or GGS): open it, then Use this folder." : "Open this folder.",
                       e.pack ? kAmber : kDim))
             go = e.path;
         ImGui::PopID();
@@ -2561,8 +2578,8 @@ void pageMods(settings::Settings& s) {
         const int row = s_row;
         std::string caption = "CHOOSE", help;
         if (s.texturesFolder.empty()) {
-            help = "Pick the folder of a texture pack you downloaded, e.g. in Downloads: the one holding GGSEA4, or "
-                   "GGSEA4 itself. No need to copy it anywhere.";
+            help = "Pick the folder of a texture pack you downloaded, e.g. in Downloads: the one holding GGSEA4 (or "
+                   "GGSPA4, GGSJA4, GGS), or that folder itself. No need to copy it anywhere.";
         } else {
             caption = fitText(tidyPath(s.texturesFolder).filename().empty() ? s.texturesFolder
                                                                              : u8str(tidyPath(s.texturesFolder).filename()),
@@ -2587,8 +2604,8 @@ void pageMods(settings::Settings& s) {
         }
     }
     if (buttonRow("Twin Snakes Recomp's textures folder", "OPEN",
-                  "Opens Twin Snakes Recomp's own textures folder in the file manager (packs go in a GGSEA4 folder inside, as in "
-                  "Dolphin). Not shown in the Steam Deck's Game Mode: use Texture pack folder there.")) {
+                  "Opens Twin Snakes Recomp's own textures folder in the file manager (packs go in a folder named "
+                  "after the game's ID inside, GGSEA4 for example, as in Dolphin). Not shown in the Steam Deck's Game Mode: use Texture pack folder there.")) {
         const std::string dir = mods::texturesDir();  // (one string: begin and end of the same one)
         std::error_code ec;
         std::filesystem::create_directories(u8path(dir), ec);

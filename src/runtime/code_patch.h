@@ -18,6 +18,7 @@ void moduleLinked(u32 module, u32 bss);
 // compared with the disc's code, a slice every retrace; R2_CODE_SCAN=1 forces it, for tests)
 void setWatching(bool on);
 void stateLoaded();  // savestate.cpp: memory replaced (the module is in it)
+bool moduleLive();   // the game's module is linked (OSLink ran, or a state of a game in progress was loaded)
 void retrace();                    // hw.cpp onVi
 void checkNow();                   // main.cpp after the codes' boot pass: all the code in memory now
 void touched(u32 addr, u32 len);  // icbi, the codes engine writing into code: checked now

@@ -71,14 +71,13 @@ u32 asBits(float f) {
     return v;
 }
 
-// Where The Twin Snakes (GGSEA4) keeps code: the exception vectors, main.dol's text (the SDK and
-// the module loader) and mgso.rel's text, which the game loads into its virtual memory at
-// 0x7F008000 (code section at +0xEC). (0x80001800-0x80003000, where Dolphin puts its code
-// handler, is free memory here: Gecko C0 / C2 blocks go there.)
+// Where The Twin Snakes keeps code: the exception vectors, main.dol's text (the SDK and the module
+// loader) and the module's text, which the game loads into its virtual memory at 0x7F008000 (code
+// section at +0xEC) - the release's translated functions' extent (region.cpp). (0x80001800-
+// 0x80003000, where Dolphin puts its code handler, is free memory here: Gecko C0 / C2 blocks go there.)
 bool isCodeAddr(u32 a) {
     if (a >= 0xC0000000u && a < 0xC1800000u) a -= 0x40000000u;
-    return (a >= 0x80000100u && a < 0x80001800u) || (a >= 0x80003100u && a < 0x80062240u) ||
-           (a >= 0x7F0080ECu && a < 0x7F45CA44u);
+    return (a >= 0x80000100u && a < 0x80001800u) || inGameText(a);
 }
 
 std::string hex8(u32 v) {

@@ -6,6 +6,9 @@
 # <address> <name>
 8000519C memcpy                  # Metrowerks runtime (__mem.c, in .init): a byte loop, forward or backward by overlap
 80005240 __start                 # the DOL's entry point
+800064A0 GameBoot                # loads the module, sets GameLanguage by the disc's region ('E', 'J', 'P': the console's)
+800070E4 BootStartGame           # (r3 0x7F000000) the call right after the language is set: hle_BootStartGame
+801E8018 GameLanguage            # u8: 1 English, 2 French, 3 German, 4 Italian, 5 Spanish, 7 Japanese (the module reads it)
 # SDK OS (2003 SDK, 0x2301: OS and DVD "Jul 23 2003", most others "Apr 17 2003")
 8001E2AC OSSetCurrentContext     # sigmatch exact
 8001E308 OSGetCurrentContext     # lis r3,0x8000; lwz r3,0xD4(r3); blr - right after OSSetCurrentContext
@@ -50,10 +53,12 @@
 800332E4 AXOutResumeCallback     # the DSP's "resume" (0xDCD10001): a frame that came while it was busy
 # Game threads in main.dol
 8004BED8 GxFifoThread            # loops: GxFifoWork, OSYieldThread (context 8020C120, from boot)
+8004BEE4 GxFifoThreadLoop        # (code in GxFifoThread) the loop head between passes (hooks.txt idle)
 8004BEF0 GxFifoWork              # polls the FIFOs (GetFifoPtrs 800410FC), state block 0x8020BD48 (+188 state, +5884, +10268)
 800410FC GXGetFifoPtrs           # (fifo r3, &read r4, &write r5): the CPU FIFO from PI, the GP FIFO from CP 0x30-0x3A
 80023F34 OSYieldThread           # OSDisableInterrupts, the scheduler 80023CDC (yield), OSRestoreInterrupts
 80023CDC SelectThread            # __OSReschedule's worker: saves the current context, loads the next ready thread's
+80023E28 OSIdleLoop              # (code in SelectThread) the idle spin on RunQueueBits (hooks.txt idle)
 # Game state (the module's bss, 0x8054A180+; data in the module's virtual memory)
 7F493638 StageSlotTable          # two pointers (module data, ADDR32 relocations): StageSlotA, StageSlotB
 805A18F8 StageSlotA              # a stage record: its area name at +0x30 ("area01a" at the dock)

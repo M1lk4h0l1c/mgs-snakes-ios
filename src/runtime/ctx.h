@@ -336,11 +336,12 @@ void stswi(Ctx& c, u32 rs, u32 ea, u32 n);
 [[noreturn]] void rfi(Ctx& c, u32 pc);
 void traceEnter(Ctx& c, u32 addr);
 extern bool g_trace;
-// Each recompiled function checks its flag first (gen/table.cpp, in table order): traced, or its
-// code changed by a mod or on the disc (code_patch.cpp). fnEntry returns true when it ran the
-// function itself (in the interpreter); the recompiled body is skipped then.
+// Each recompiled function checks its flag first (gen/<release>/table.cpp, in table order: the
+// release's own array, rt::<release>::g_fnFlags): traced, or its code changed by a mod or on the
+// disc (code_patch.cpp). fnEntry returns true when it ran the function itself (in the
+// interpreter); the recompiled body is skipped then. g_fnFlags here: the running release's array.
 enum : u8 { kFnTraced = 1, kFnChanged = 2 };
-extern u8 g_fnFlags[];
+extern u8* g_fnFlags;
 bool fnEntry(Ctx& c, u32 addr, u32 index);
 void traceFlagsApply();  // after g_trace was set: every function traced
 

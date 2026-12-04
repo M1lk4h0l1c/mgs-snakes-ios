@@ -41,6 +41,12 @@ enum class Speakers : int { Auto = 0, Stereo, Surround51, Surround71, Count };
 // settings.ini's names for mantis_card (-1 first) and mantis_saves (-1 first)
 inline constexpr const char* kMantisCardNames[] = {"card", "melee", "sunshine", "windwaker", "eternaldarkness", "all", "none"};
 inline constexpr int kMantisCardCount = 7;
+// The game's text and subtitle language (setting language; hle_BootStartGame): "game" = the disc's
+// own (USA English, Japan Japanese, Europe English), else the game's language number (index 1-6 ->
+// 1 English, 2 French, 3 German, 4 Italian, 5 Spanish, 7 Japanese)
+inline constexpr const char* kLanguageNames[] = {"game", "english", "french", "german", "italian", "spanish", "japanese"};
+inline constexpr int kLanguageCount = 7;
+inline constexpr int kLanguageGameValue[] = {0, 1, 2, 3, 4, 5, 7};
 inline constexpr const char* kMantisSavesNames[] = {"game", "few", "many"};
 
 struct Settings {
@@ -130,6 +136,10 @@ struct Settings {
     // The disc the game starts from (main.cpp): 1, or 2 when its image is found (else disc 1). Either
     // way the game asks for the other disc when it needs it and the port puts it in by itself.
     int startDisc = 1;
+    // The language of the game's text and subtitles (kLanguageNames index; 0 = the disc's own): the
+    // game picks it at start, so a change applies from the next start. Voices stay English (Japan:
+    // as on its disc).
+    int language = 0;
     // What Psycho Mantis finds on the memory card (hle_MantisReadCard): -1 the card as it is, 0-3
     // a save of Super Smash Bros. Melee / Super Mario Sunshine / The Wind Waker / Eternal Darkness,
     // 4 all four, 5 no memory card at all

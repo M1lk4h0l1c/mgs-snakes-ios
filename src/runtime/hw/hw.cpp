@@ -759,27 +759,29 @@ std::string cardImagePath(int slot) {
     if (slot != 0) return {};
     const char* env = getenv("R2_CARD_A");
     if (env && *env) return env;
+    // one card per release (GGSEA4_A.raw, GGSPA4_A.raw, GGSJA4_A.raw): their saves are their own
+    const std::string card = currentGameId() + "_A.raw";
     // a data folder given (--data, RecompLauncher's {data}): its saves folder, whatever the platform
     if (mods::dataDirGiven()) {
 #ifdef _WIN32
-        return mods::userDir() + "saves\\GGSEA4_A.raw";
+        return mods::userDir() + "saves\\" + card;
 #else
-        return mods::userDir() + "saves/GGSEA4_A.raw";
+        return mods::userDir() + "saves/" + card;
 #endif
     }
 #ifndef _WIN32
     // Linux (an AppImage starts in any folder): saves/ of the working folder if it has the card,
     // else the user data folder's (~/.local/share/Twin Snakes Recomp/saves/)
-    if (FILE* f = fopen("saves/GGSEA4_A.raw", "rb")) {
+    if (FILE* f = fopen(("saves/" + card).c_str(), "rb")) {
         fclose(f);
-        return "saves/GGSEA4_A.raw";
+        return "saves/" + card;
     }
-    if (const std::string u = mods::userDir(); !u.empty()) return u + "saves/GGSEA4_A.raw";
+    if (const std::string u = mods::userDir(); !u.empty()) return u + "saves/" + card;
 #else
     // Windows: the portable user folder's (else saves\ of the working folder, as before)
-    if (mods::portable()) return mods::userDir() + "saves\\GGSEA4_A.raw";
+    if (mods::portable()) return mods::userDir() + "saves\\" + card;
 #endif
-    return "saves/GGSEA4_A.raw";
+    return "saves/" + card;
 }
 
 bool cardCurrentImage(int slot, std::vector<u8>& out) {

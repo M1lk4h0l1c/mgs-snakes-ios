@@ -381,7 +381,8 @@ u32 gxPiRead(u32 off) {
     case 0x14:
         if (s_wrapLog || s_wrapTest) {
             const Ctx& c = curCtx();
-            const bool fifoSwitchWait = c.curFn == 0x800410FC && c.lr == 0x8004DC04;  // GXGetFifoPtrs from 8004DBCC
+            // (GXGetFifoPtrs from the FIFO switch 8004DBCC: the USA release's addresses - a debug switch)
+            const bool fifoSwitchWait = c.curFn == 0x800410FC && c.lr == 0x8004DC04;
             static bool forced = false;
             if (s_wrapTest && fifoSwitchWait && !forced && !(s_piWp & s_piWrap)) {
                 forced = true;

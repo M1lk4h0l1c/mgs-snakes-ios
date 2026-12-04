@@ -31,7 +31,7 @@ hle     RealMode
 # OS idle loop in __OSReschedule: no runnable thread, interrupts enabled, spins on
 # RunQueueBits until an interrupt handler readies a thread (bl OSEnableInterrupts at 80023E24;
 # lwz r0,RunQueueBits(r13); cmplwi; beq back - the same code as Rebel Strike's 800260C0)
-idle    80023E28
+idle    OSIdleLoop
 
 # The game module (shared/mgso.rel) must be linked where the recompiler linked it (src/runtime/hle_game.cpp)
 hle     OSLink
@@ -47,7 +47,7 @@ entry   VMDsiHandler
 # up), then OSYieldThread". What it polls only changes after an interrupt or a timed hardware
 # event, so between passes it waits for one: each pass was a full context save and load here,
 # most of the game thread's time (profile, the opening), and the game thread never idled.
-idle    8004BEE4
+idle    GxFifoThreadLoop
 
 # Widescreen: the game's views projected (and culled) for the display aspect (src/runtime/hle_game.cpp)
 hle     MakeProjection
@@ -66,6 +66,9 @@ hle     MantisReadCard
 
 # Pass the torture: the torture's own life kept full while the cheat is on (src/runtime/hle_game.cpp)
 hle     TortureUpdate
+
+# Language (setting language): the subtitle language put in GameLanguage before anything reads it (src/runtime/hle_game.cpp)
+hle     BootStartGame
 
 # Radar in alert mode: the radar's update sees the phase as sneaking during an alert (src/runtime/hle_game.cpp)
 hle     RadarUpdate

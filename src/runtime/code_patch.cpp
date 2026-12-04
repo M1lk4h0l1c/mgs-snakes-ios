@@ -324,6 +324,8 @@ void moduleLinked(u32 module, u32 bss) {
 
 void setWatching(bool on) { s_watchWanted = on; }
 
+bool moduleLive() { return !s_linked.empty(); }
+
 void stateLoaded() {
     for (const RelModule* m = g_relModules; m->path; m++) setLive(m->addr);  // (a state of a game in progress)
     for (auto& ch : s_chunks) ch.seen = 0;

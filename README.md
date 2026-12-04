@@ -9,9 +9,10 @@ A static recompilation of **Metal Gear Solid: The Twin Snakes** (GameCube) for P
 
 The game's own PowerPC code (`main.dol` and the game module `mgso.rel` it links at start) is
 translated to C++ ahead of time and runs on a native runtime that stands in for the console's
-hardware. **No game data is included**: you need your own disc images of the USA release
-(`GGSEA4`, revision 0, discs 1 and 2; RVZ, ISO/GCM, WIA or GCZ), for the downloads as for your
-own build.
+hardware. **No game data is included**: you need your own disc images of the game, discs 1 and 2
+of the same release - USA (`GGSEA4`), Europe (`GGSPA4`) or Japan (`GGSJA4`), revision 0; RVZ,
+ISO/GCM (NKit ISOs too), WIA or GCZ - for the downloads as for your own build. Each release's code
+is recompiled from its own discs, so all three run as they are, with their own saves.
 
 **Downloads**: Windows (zip), Linux / Steam Deck (AppImage), macOS (Apple Silicon, zip) and
 Android (APK, experimental) builds are on the [Releases](../../releases) page. They contain the
@@ -36,6 +37,9 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
 
 - **Both discs.** The game changes to disc 2 by itself when the story gets there: no swapping, no
   menus. GAME > "Disc at start" boots straight from disc 2.
+- **Languages.** GAME > "Language" shows the game's text and subtitles in English, French,
+  German, Italian, Spanish or Japanese on any release (the discs all carry them; the USA release
+  hides its others). The voices are English.
 - **Widescreen and ultrawide.** 16:9, 16:10, 21:9, 32:9 and 48:9 (three screens side by side),
   with the game's view widened (not stretched) and the HUD moved to the screen edges: life and
   O2 bars, radar, item and weapon windows, the pause screen's map. The PSG1 scope and the
@@ -62,7 +66,8 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   its map during alerts, and the rank figures. Weapons that can start a fight early (the PSG1)
   ask first.
 - **Texture packs.** Dolphin's packs work as they are (their `GGSEA4` folder goes in `textures`
-  next to the saves), and the menu can import the ones in Dolphin's folder.
+  next to the saves; `GGSPA4`, `GGSJA4` or `GGS` too), and the menu can import the ones in
+  Dolphin's folder. A pack made for one release also works on the others.
 - **Mods.** Gecko and Action Replay codes as Dolphin runs them (`codes.ini` next to the saves, or
   imported from Dolphin; MODS switches them), including codes that change the game's code: the
   functions they change run in an interpreter, the rest stays recompiled. File mods replace the
@@ -80,14 +85,16 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
 **RecompLauncher.** The Windows zip, the Linux AppImages and the macOS zip carry a
 `recomplauncher.json`, so [RecompLauncher](https://recomplauncher.com) can set Twin Snakes Recomp
 up: it asks for your disc 1 and disc 2 images, checks them (a disc of another region or revision,
-or the discs the wrong way round, is named as such), and Play goes straight into the game. Its
+or the discs the wrong way round or of two releases, is named as such), and Play goes straight
+into the game. Its
 page for the game has the port's settings (cheats under Show Advanced Options), backs up the
 memory card and opens the log, mods and texture pack folders. Big Picture starts the game
 fullscreen. Started from it, the game keeps everything of yours (settings, the memory card, save
 states, logs, texture packs, mods) in the game's `recompdata` folder, which RecompLauncher moves
 and keeps through updates, and leaves updates to it. A copy started without RecompLauncher uses
 its own folder (`user`, or the ones under Reporting a problem): copy the memory card
-(`saves/GGSEA4_A.raw`) over to bring your saves along. For the launcher, or by hand:
+(`saves/GGSEA4_A.raw`; Europe `GGSPA4_A.raw`, Japan `GGSJA4_A.raw`) over to bring your saves
+along. For the launcher, or by hand:
 
 ```text
 mgs_snakes --prepare --disc1=<disc 1 image> --disc2=<disc 2 image>   # check the discs and remember them
@@ -116,6 +123,14 @@ build\windows\mgs_snakes.exe --disc "<your Twin Snakes disc 1.rvz>"
 
 The code generated from your disc ends up in `build/` and is yours alone: never share it.
 `tools\rvz.py` (Python + libzstd) can extract a disc or convert it to ISO.
+
+`-Disc` is the USA disc 1, which every build needs. The European and Japanese releases are built
+in when CMake finds their disc 1 too: add `-CMakeArgs "-DR2_DOL_GGSPA4=<Europe disc 1>",
+"-DR2_DOL_GGSJA4=<Japan disc 1>"` (Linux and macOS: `-DR2_DOL_GGSPA4=...` on the build script's
+command line), or put their `main.dol` and module in `orig\GGSPA4` / `orig\GGSJA4`
+(`python tools\disc_extract.py <disc 1 ISO> orig\<ID>`). A build without one of them refuses that
+release's discs. Their function and data names (`config/GGSPA4`, `config/GGSJA4`) come from the
+USA ones: `python tools\region_match.py symbols <ID> build\windows\mgsrecomp.exe`.
 
 ## Building (Linux)
 

@@ -8,9 +8,11 @@
 //   Config\Dolphin.ini: [General] LoadPath (texture packs in <Load>\Textures), [Core]
 //     MemcardAPath / MemcardBPath (raw card images, default GC\MemoryCardA.USA.raw) and
 //     GCIFolderAPath / GCIFolderBPath (one .gci file per save, default GC\USA\Card A).
-//   Codes: <exe folder>\Sys\GameSettings and <User>\GameSettings, GGS.ini then GGSEA4.ini then
-//     GGSEA4r0.ini ([Gecko], [Gecko_Enabled], [ActionReplay], [OnFrame], ...).
-//   Texture packs: <Load>\Textures\GGSEA4 (or GGS, or a folder holding a GGSEA4.txt).
+//   Codes: <exe folder>\Sys\GameSettings and <User>\GameSettings, GGS.ini then <ID>.ini then
+//     <ID>r0.ini ([Gecko], [Gecko_Enabled], [ActionReplay], [OnFrame], ...).
+//   Texture packs: <Load>\Textures\<ID> (or GGS, or a folder holding an <ID>.txt).
+//   <ID>: the release's game ID (GGSEA4 USA, GGSPA4 Europe, GGSJA4 Japan; Dolphin's region folders
+//   USA, EUR, JAP): what is imported is the release of the disc chosen.
 //
 // Linux: the data folder (GC, Load, GameSettings) is $XDG_DATA_HOME/dolphin-emu
 // (~/.local/share/dolphin-emu), its .ini files are in $XDG_CONFIG_HOME/dolphin-emu
@@ -267,7 +269,13 @@ std::string modTimeText(uint32_t secs) {
     return b;
 }
 
-bool isOurs(const uint8_t* entry) { return memcmp(entry, "GGSEA4", 6) == 0; }
+bool isOurs(const uint8_t* entry) { return memcmp(entry, currentGameId().c_str(), 6) == 0; }
+
+// Dolphin's name for the release's region in its folders and card file names
+static std::string dolphinRegion() {
+    const std::string id = currentGameId();
+    return id[3] == 'P' ? "EUR" : id[3] == 'J' ? "JAP" : "USA";
+}
 
 void addSave(DolphinScan& s, std::vector<uint8_t> gci, const std::string& where, const fs::path& from) {
     for (const auto& o : s.saves)
@@ -303,11 +311,12 @@ void scanRawCard(DolphinScan& s, const fs::path& file, const std::string& label)
         if (isOurs(g.data())) addSave(s, std::move(g), label, file);
 }
 
-// "...\MemoryCardA.raw" -> also "...\MemoryCardA.USA.raw" (Dolphin adds the region)
+// "...\MemoryCardA.raw" -> also "...\MemoryCardA.USA.raw" (Dolphin adds the region: USA, EUR, JAP)
 std::vector<fs::path> rawCardNames(const fs::path& p) {
     std::vector<fs::path> v{p};
-    const std::string stem = str(p.stem());
-    if (lower(stem).find(".usa") == std::string::npos) v.push_back(p.parent_path() / u8p(stem + ".USA" + str(p.extension())));
+    const std::string stem = str(p.stem()), region = dolphinRegion();
+    if (lower(stem).find("." + lower(region)) == std::string::npos)
+        v.push_back(p.parent_path() / u8p(stem + "." + region + str(p.extension())));
     return v;
 }
 
@@ -321,7 +330,7 @@ void scanUserDir(DolphinScan& s, const fs::path& user) {
     for (int slot = 0; slot < 2; slot++) {
         const char letter = char('A' + slot);
         const std::string slotName = std::string("Card ") + letter;
-        std::vector<fs::path> gciDirs{user / "GC" / "USA" / slotName};
+        std::vector<fs::path> gciDirs{user / "GC" / u8p(dolphinRegion()) / slotName};
         const std::string gciOverride = get(slot ? "Core.GCIFolderBPath" : "Core.GCIFolderAPath");
         if (!gciOverride.empty()) gciDirs.push_back(u8p(gciOverride));
         for (const auto& d : gciDirs) scanGciFolder(s, d, "Dolphin's card " + std::string(1, letter));
@@ -359,9 +368,10 @@ void scanUserDir(DolphinScan& s, const fs::path& user) {
 }
 
 void readCodes(std::vector<Code>& codes, const fs::path& dir) {
-    for (const char* name : {"GGS.ini", "GGSEA4.ini", "GGSEA4r0.ini"}) {
+    const std::string id = currentGameId();
+    for (const std::string& name : {std::string("GGS.ini"), id + ".ini", id + "r0.ini"}) {
         std::string text;
-        if (readText(dir / name, text)) parseCodeIni(text, codes);
+        if (readText(dir / u8p(name), text)) parseCodeIni(text, codes);
     }
 }
 

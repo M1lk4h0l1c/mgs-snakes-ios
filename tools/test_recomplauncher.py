@@ -67,7 +67,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual([i["label"] for i in inputs], ["Disc 1", "Disc 2"])
         for i in inputs:
             self.assertEqual(i["role"], "disc")
-            self.assertEqual(i["check"], {"ids": ["GGSEA4"]})
+            self.assertEqual(i["check"], {"ids": ["GGSEA4", "GGSPA4", "GGSJA4"]})
             # the images the game reads (src/common/disc_image.cpp; main.cpp findDisc)
             self.assertEqual(i["formats"], [{"type": "file", "extensions": ["rvz", "iso", "gcm", "wia", "gcz"]}])
             # (every disc required, as RecompLauncher's multi-disc example: optional inputs show as add-ons)
