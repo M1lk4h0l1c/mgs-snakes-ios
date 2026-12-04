@@ -366,6 +366,15 @@
       "defaults": { "mouse_raw": "1" }
     },
     {
+      "id": "aim_mouse", "label": "Aim with the right mouse button", "group": "Controls",
+      "help": "As in Metal Gear Solid V: hold the right mouse button to raise the weapon, left click to fire; let go without firing to put it down. The left button alone punches. Off: the weapon key (hold to aim, let go to fire).",
+      "choices": [
+        { "label": "Off", "set": { "aim_mouse": "0" } },
+        { "label": "On", "set": { "aim_mouse": "1" } }
+      ],
+      "defaults": { "aim_mouse": "0" }
+    },
+    {
       "id": "trigger_quick", "label": "Quick change on taps", "group": "Controls",
       "help": "On: a short pull of LT / RT takes the item / weapon off or puts it back on, a held pull opens the window. Off: as on the GameCube (a full pull clicks and opens the window at once).",
       "choices": [

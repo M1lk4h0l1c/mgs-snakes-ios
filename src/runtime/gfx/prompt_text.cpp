@@ -28,6 +28,7 @@
 // Tab, Esc, U; layout B: 2, Tab, the left click.
 #include "../ctx.h"
 #include "../runtime.h"
+#include "../settings.h"
 #include "../mods.h"
 #include "tex_dump.h"
 
@@ -167,11 +168,37 @@ std::vector<u8> drawIcon(int style, u32 w, u32 h, u32 s) {
 // its text - the cap's outline and the letters) or filled (the torture box's colored buttons: a light
 // grey cap with black letters, the mouse grey with its left button white).
 struct KeyIcon {
-    const char* label;  // nullptr: the mouse's left button
+    std::string label;  // empty: the mouse, with one button lit
+    int mouseButton = 0;  // (the mouse) 0 left, 1 right, 2 middle
 };
-KeyIcon keyFor(KeyRole role, int style) {
-    if (style == kStyleKbA) return {role == kRolePause ? "TAB" : role == kRoleCodec ? "ESC" : "U"};
-    return {role == kRolePause ? "2" : role == kRoleCodec ? "TAB" : nullptr};
+// a key's name as its cap shows it (the player's own keys: input.cpp)
+std::string capLabel(int code) {
+    std::string n = input::kbmInputLabel(code);
+    static const std::pair<const char*, const char*> kShort[] = {
+        {"ESCAPE", "ESC"},  {"RETURN", "ENTER"},    {"BACKSPACE", "BKSP"}, {"LEFT SHIFT", "SHIFT"}, {"RIGHT SHIFT", "SHIFT"},
+        {"LEFT CTRL", "CTRL"}, {"RIGHT CTRL", "CTRL"}, {"LEFT ALT", "ALT"}, {"RIGHT ALT", "ALT"},   {"CAPSLOCK", "CAPS"},
+        {"DELETE", "DEL"}, {"INSERT", "INS"},     {"PAGEUP", "PGUP"},   {"PAGEDOWN", "PGDN"},    {"MOUSE 4", "M4"},
+        {"MOUSE 5", "M5"}};
+    for (const auto& [from, to] : kShort)
+        if (n == from) return to;
+    if (n.rfind("KEYPAD ", 0) == 0) n = n.substr(7);
+    return n;
+}
+// the key a prompt shows for its role: the first one bound (the weapon: the right mouse button when it aims)
+KeyIcon keyFor(KeyRole role, int /*style*/) {
+    int code = 0;
+    if (role == kRoleWeapon && settings::get().aimMouse) {
+        code = -2;
+    } else {
+        const auto v = input::kbmInputs(role == kRolePause   ? settings::KbmPause
+                                        : role == kRoleCodec ? settings::KbmCodec
+                                                             : settings::KbmWeapon);
+        if (!v.empty()) code = v[0];
+    }
+    if (code == -1) return {"", 0};
+    if (code == -2) return {"", 1};
+    if (code == -3) return {"", 2};
+    return {code ? capLabel(code) : std::string("?")};
 }
 
 const std::vector<std::vector<float>>& glyphLines(char ch) {
@@ -184,21 +211,57 @@ const std::vector<std::vector<float>>& glyphLines(char ch) {
         {'A', {{0, 6, 0, 1.5f, 1.5f, 0, 3.5f, 0, 5, 1.5f, 5, 6}, {0, 3.4f, 5, 3.4f}}},
         {'B', {{0, 0, 0, 6, 4, 6, 5, 5, 5, 4, 4, 3, 0, 3}, {0, 0, 4, 0, 5, 1, 5, 2, 4, 3}}},
         {'2', {{0, 1, 1, 0, 4, 0, 5, 1, 5, 2.2f, 0, 6, 5, 6}}},
+        {'D', {{0, 0, 0, 6, 3.5f, 6, 5, 4.5f, 5, 1.5f, 3.5f, 0, 0, 0}}},
+        {'F', {{5, 0, 0, 0, 0, 6}, {0, 3, 4, 3}}},
+        {'G', {{5, 0.8f, 4.2f, 0, 0.8f, 0, 0, 0.8f, 0, 5.2f, 0.8f, 6, 4.2f, 6, 5, 5.2f, 5, 3.2f, 2.8f, 3.2f}}},
+        {'H', {{0, 0, 0, 6}, {5, 0, 5, 6}, {0, 3, 5, 3}}},
+        {'I', {{1, 0, 4, 0}, {2.5f, 0, 2.5f, 6}, {1, 6, 4, 6}}},
+        {'J', {{1, 0, 5, 0}, {4, 0, 4, 5.2f, 3.2f, 6, 0.8f, 6, 0, 5.2f}}},
+        {'K', {{0, 0, 0, 6}, {5, 0, 0, 3.5f}, {1.6f, 2.6f, 5, 6}}},
+        {'L', {{0, 0, 0, 6, 5, 6}}},
+        {'M', {{0, 6, 0, 0, 2.5f, 3, 5, 0, 5, 6}}},
+        {'N', {{0, 6, 0, 0, 5, 6, 5, 0}}},
+        {'O', {{0.8f, 0, 4.2f, 0, 5, 0.8f, 5, 5.2f, 4.2f, 6, 0.8f, 6, 0, 5.2f, 0, 0.8f, 0.8f, 0}}},
+        {'P', {{0, 6, 0, 0, 4, 0, 5, 1, 5, 2, 4, 3, 0, 3}}},
+        {'Q', {{0.8f, 0, 4.2f, 0, 5, 0.8f, 5, 5.2f, 4.2f, 6, 0.8f, 6, 0, 5.2f, 0, 0.8f, 0.8f, 0}, {3, 4.5f, 5, 6.3f}}},
+        {'R', {{0, 6, 0, 0, 4, 0, 5, 1, 5, 2, 4, 3, 0, 3}, {2.5f, 3, 5, 6}}},
+        {'V', {{0, 0, 2.5f, 6, 5, 0}}},
+        {'W', {{0, 0, 1.2f, 6, 2.5f, 2.5f, 3.8f, 6, 5, 0}}},
+        {'X', {{0, 0, 5, 6}, {5, 0, 0, 6}}},
+        {'Y', {{0, 0, 2.5f, 3, 5, 0}, {2.5f, 3, 2.5f, 6}}},
+        {'Z', {{0, 0, 5, 0, 0, 6, 5, 6}}},
+        {'0', {{0.8f, 0, 4.2f, 0, 5, 0.8f, 5, 5.2f, 4.2f, 6, 0.8f, 6, 0, 5.2f, 0, 0.8f, 0.8f, 0}, {4.4f, 0.9f, 0.6f, 5.1f}}},
+        {'1', {{1, 1.2f, 2.5f, 0, 2.5f, 6}, {1, 6, 4, 6}}},
+        {'3', {{0, 0.8f, 0.8f, 0, 4.2f, 0, 5, 0.8f, 5, 2.2f, 4.2f, 3, 1.5f, 3}, {4.2f, 3, 5, 3.8f, 5, 5.2f, 4.2f, 6, 0.8f, 6, 0, 5.2f}}},
+        {'4', {{3.8f, 6, 3.8f, 0, 0, 4.2f, 5, 4.2f}}},
+        {'5', {{5, 0, 0, 0, 0, 2.8f, 4.2f, 2.8f, 5, 3.6f, 5, 5.2f, 4.2f, 6, 0.8f, 6, 0, 5.2f}}},
+        {'6', {{4.6f, 0.4f, 3.8f, 0, 0.8f, 0, 0, 0.8f, 0, 5.2f, 0.8f, 6, 4.2f, 6, 5, 5.2f, 5, 3.6f, 4.2f, 2.8f, 0, 2.8f}}},
+        {'7', {{0, 0, 5, 0, 1.8f, 6}}},
+        {'8', {{0.8f, 3, 0, 2.2f, 0, 0.8f, 0.8f, 0, 4.2f, 0, 5, 0.8f, 5, 2.2f, 4.2f, 3, 0.8f, 3, 0, 3.8f, 0, 5.2f, 0.8f, 6, 4.2f, 6,
+                5, 5.2f, 5, 3.8f, 4.2f, 3}}},
+        {'9', {{0.4f, 5.6f, 1.2f, 6, 4.2f, 6, 5, 5.2f, 5, 0.8f, 4.2f, 0, 0.8f, 0, 0, 0.8f, 0, 2.4f, 0.8f, 3.2f, 5, 3.2f}}},
     };
     static const std::vector<std::vector<float>> kNone;
     const auto it = kGlyphs.find(ch);
     return it == kGlyphs.end() ? kNone : it->second;
 }
 
-float labelWidth(const char* label, float gh) {  // gh: the letters' height
+// a cap with these letters can be drawn (A-Z, 0-9)
+bool drawable(const KeyIcon& k) {
+    for (char c : k.label)
+        if (glyphLines(c).empty()) return false;
+    return true;
+}
+
+float labelWidth(const std::string& label, float gh) {  // gh: the letters' height
     const float u = gh / 6.f;
-    const size_t n = strlen(label);
+    const size_t n = label.size();
     return n ? float(n) * 5.f * u + float(n - 1) * 2.2f * u : 0.f;
 }
 
 // the cap's width for a cap h tall (texture pixels)
 float keyIconWidth(const KeyIcon& k, float h, bool filled) {
-    if (!k.label) return 0.72f * h;
+    if (k.label.empty()) return 0.72f * h;
     return std::max(h, labelWidth(k.label, h * (filled ? 0.5f : 0.46f)) + h * 0.55f);
 }
 
@@ -213,16 +276,17 @@ float roundRectDist(float x, float y, float cx, float cy, float hw, float hh, fl
 int keyIconPart(const KeyIcon& k, float x, float y, float w, float h, bool filled) {
     const float cx = w * 0.5f, cy = h * 0.5f;
     const float hw = w * 0.5f - 0.3f, hh = h * 0.5f - 0.3f;
-    const float r = k.label ? h * 0.22f : hw * 0.95f;
+    const float r = !k.label.empty() ? h * 0.22f : hw * 0.95f;
     const float d = roundRectDist(x, y, cx, cy, hw, hh, r);
     if (d > 0.f) return 0;
     const float t = h * 0.09f;  // line width
-    if (!k.label) {  // the mouse: two buttons above, split down the middle
+    if (k.label.empty()) {  // the mouse: two buttons above, split down the middle; the button lit
         const float split = cy - hh + h * 0.42f;
         const bool line = std::fabs(y - split) <= t * 0.5f || (y < split && std::fabs(x - cx) <= t * 0.5f);
         if (!filled && d > -t) return 2;
+        if (k.mouseButton == 2 && y < split && std::fabs(x - cx) <= w * 0.13f && y > cy - hh + h * 0.1f) return 3;  // the wheel
         if (line) return 2;
-        if (y < split && x < cx) return 3;
+        if (y < split && (k.mouseButton == 0 ? x < cx : k.mouseButton == 1 && x >= cx)) return 3;
         return 1;
     }
     if (!filled && d > -t) return 2;  // the outline
@@ -282,7 +346,7 @@ bool boxColor(int icon, int style, float x, float y, float rgb[3]) {
         const float h = 2.f * kBoxIconR, w = keyIconWidth(k, h, true);
         const int part = keyIconPart(k, x - (icon == 0 ? 145.f : 104.f), y - (kBoxIconY[icon] - kBoxIconR), w, h, true);
         if (part == 0 || part == 2) return false;
-        const float c = part == 3 ? 255.f : k.label ? 205.f : 165.f;
+        const float c = part == 3 ? 255.f : !k.label.empty() ? 205.f : 165.f;
         rgb[0] = rgb[1] = rgb[2] = c;
         return true;
     }
@@ -664,11 +728,23 @@ void promptTextNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes, u32
 }
 
 void promptTextUpdate() {
-    // the keyboard and mouse used last: their keys; else the controller's buttons in the MGS2 layout
-    const bool kb = input::kbmPromptsInUse();
+    // the keyboard and mouse used last: their keys (the player's own: a cap each, if it can be drawn -
+    // else the game's own text); else the controller's buttons in the MGS2 layout
+    bool kb = input::kbmPromptsInUse();
+    std::string keys;
+    if (kb) {
+        for (KeyRole r : {kRolePause, kRoleCodec, kRoleWeapon}) {
+            const KeyIcon k = keyFor(r, kStyleKbB);
+            if (!drawable(k)) kb = false;
+            keys += (k.label.empty() ? "mouse" + std::to_string(k.mouseButton) : k.label) + " ";
+        }
+    }
+    static std::string s_keys;
+    const bool keysChanged = kb && keys != s_keys;
+    if (kb) s_keys = keys;
     const bool want = kb || input::mgs2LayoutInUse();
     const int style = kb ? (input::kbmLayout() == 1 ? kStyleKbA : kStyleKbB) : buttonPromptStyle();
-    if (want == s_want && style == s_style) return;
+    if (want == s_want && style == s_style && !keysChanged) return;
     s_want = want;
     s_style = style;
     for (auto& [name, v] : s_variants)
@@ -676,8 +752,7 @@ void promptTextUpdate() {
     static int lines = 0;
     if (lines++ < 60)
         logf("gfx", "prompts: %s", !want                ? "the game's own"
-                                   : style == kStyleKbA ? "Master Collection keyboard layout A's keys (Tab, Esc, U)"
-                                   : style == kStyleKbB ? "Master Collection keyboard layout B's keys (2, Tab, the left click)"
+                                   : style >= kStyleKbA ? ("the keyboard's keys: " + keys).c_str()
                                    : style < 0          ? "Start alone; the call's as the game's"
                                    : style == 1         ? "Start alone; the call's and the torture's with PlayStation's buttons"
                                                         : "Start alone; the call's and the torture's with Xbox's buttons");

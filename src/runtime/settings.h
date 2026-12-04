@@ -3,6 +3,7 @@
 // R2_HEADLESS, R2_INPUT) neither read nor write the file; R2_SET="key=value;..." overrides
 // any setting for them (and for the player's own runs).
 #pragma once
+#include <array>
 #include <string>
 
 namespace rt::settings {
@@ -39,6 +40,15 @@ enum class StickCurve : int { Smooth = 0, Linear, GameCube, Count };
 enum class Speakers : int { Auto = 0, Stereo, Surround51, Surround71, Count };
 
 // settings.ini's names for mantis_card (-1 first) and mantis_saves (-1 first)
+// The keyboard's actions in the Master Collection layouts (input.cpp kbmApply): each plays the player's
+// own key or mouse button (settings kbm_<name>; "" = the layout's, "none" = nothing)
+enum KbmId : int {
+    KbmUp, KbmDown, KbmLeft, KbmRight, KbmWalk, KbmCrawl, KbmPunch, KbmUse, KbmWeapon, KbmFirst, KbmItems, KbmWeapons,
+    KbmPause, KbmCodec, KbmLower, KbmCamUp, KbmCamDown, KbmCamLeft, KbmCamRight, kKbmActionCount
+};
+inline constexpr const char* kKbmActionKeys[kKbmActionCount] = {
+    "up",      "down",    "left",  "right", "walk",  "crawl", "punch",     "action",      "weapon",      "first_person",
+    "items",   "weapons", "pause", "codec", "lower", "corner_up", "corner_down", "corner_left", "corner_right"};
 inline constexpr const char* kMantisCardNames[] = {"card", "melee", "sunshine", "windwaker", "eternaldarkness", "all", "none"};
 inline constexpr int kMantisCardCount = 7;
 // The game's text and subtitle language (setting language; hle_BootStartGame): "game" = the disc's
@@ -136,6 +146,11 @@ struct Settings {
     // The disc the game starts from (main.cpp): 1, or 2 when its image is found (else disc 1). Either
     // way the game asks for the other disc when it needs it and the port puts it in by itself.
     int startDisc = 1;
+    // The keyboard and mouse: each action's own inputs (KbmId; names as SDL calls the keys, "Mouse
+    // Left/Right/Middle/X1/X2"; "" the layout's), and aiming with the right mouse button (left click
+    // fires, punches without it; issue #33)
+    std::array<std::string, kKbmActionCount> kbmBinds{};
+    bool aimMouse = false;
     // HDR output (menu.cpp hdrTick, Aurora patch 0060; Windows, a display in HDR mode): the picture's
     // highlights expanded toward hdrPeak nits (0: the display's peak, at most 1000), its white and
     // the menus at hdrPaper nits (0: the brightness Windows gives SDR content on that display)

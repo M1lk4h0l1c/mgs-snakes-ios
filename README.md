@@ -54,7 +54,9 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   Highlights and paper white are set in nits (the defaults come from the display, with a reset
   button); the menus, the title and the codec stay at paper white. macOS stays SDR for now.
 - **Controls.** The MGS2 Master Collection layout by default (the GameCube layout is an option),
-  the Master Collection's keyboard and mouse layouts (A and B), mouse and gyro aiming in first
+  the Master Collection's keyboard and mouse layouts (A and B; every key and mouse button can be
+  changed on the CONTROLS page with the keyboard shown, and "Aim with the right mouse button" plays
+  as Metal Gear Solid V: hold it to aim, left click to fire), mouse and gyro aiming in first
   person (the mouse turns the view directly, with no top speed; "Raw mouse look" off steers the
   game's stick instead), Invert Y and rebinding. L3 puts a drawn weapon down without firing, as in
   the Master Collection (R3 or off in the menu; N or the right click on the keyboard), and LB held

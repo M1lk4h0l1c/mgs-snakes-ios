@@ -36,6 +36,8 @@
 #include <SDL3/SDL_filesystem.h>
 
 #include <algorithm>
+#include <atomic>
+#include <climits>
 #include <iterator>
 #include <type_traits>
 #include <cctype>
@@ -558,19 +560,60 @@ void finishCapture(const std::vector<ControlRow>& rows) {
     s_navBackTb = tbNow() + kTbClock / 4;
 }
 
+// the keyboard's actions (Master Collection layouts, input.cpp): a key or mouse button each, captured
+// through Aurora as the GameCube rows are; Esc (or F1) cancels
+int s_kbmCaptureRow = -1, s_kbmPending = -1;
+std::atomic<int> s_kbmCaptured{0};  // the input that arrived: a scancode, or a mouse button (< 0); INT_MIN cancel
+
+void startKbmCapture(int action) {
+    s_kbmCaptureRow = action;
+    s_kbmCaptured = 0;
+    aurora::binding::capture_next([](const aurora::binding::PhysicalInput& in) {
+        using namespace aurora::binding;
+        if (const auto* k = in.control.get_if<PhysicalInput::Key>()) {
+            s_kbmCaptured = k->scancode == SDL_SCANCODE_ESCAPE || k->scancode == SDL_SCANCODE_F1 ? INT_MIN : int(k->scancode);
+            return;
+        }
+        if (const auto* m = in.control.get_if<PhysicalInput::MouseButton>()) {
+            switch (m->button) {
+            case SDL_BUTTON_LEFT: s_kbmCaptured = -1; return;
+            case SDL_BUTTON_RIGHT: s_kbmCaptured = -2; return;
+            case SDL_BUTTON_MIDDLE: s_kbmCaptured = -3; return;
+            case SDL_BUTTON_X1: s_kbmCaptured = -6; return;
+            case SDL_BUTTON_X2: s_kbmCaptured = -7; return;
+            }
+        }
+        s_kbmCaptured = INT_MIN;  // (a controller's button: cancel)
+    });
+}
+
+// true when a key was bound (settings changed)
+bool finishKbmCapture() {
+    if (s_kbmCaptureRow < 0) return false;
+    const int got = s_kbmCaptured.load();
+    if (got == 0) return false;
+    if (got != INT_MIN) input::kbmBind(s_kbmCaptureRow, got);
+    s_kbmCaptureRow = -1;
+    s_kbmCaptured = 0;
+    s_navBackTb = tbNow() + kTbClock / 4;
+    return got != INT_MIN;
+}
+
 // hotkey rows (hotkeys.cpp captures a combination: held together, then let go)
 int s_pendingHotkey = -1;  // chosen with A / Enter: the capture starts once that is released
 bool s_hotkeyWasCapturing = false;
 
 void cancelCapture() {
-    if (s_captureRow >= 0) aurora::binding::cancel_capture();
+    if (s_captureRow >= 0 || s_kbmCaptureRow >= 0) aurora::binding::cancel_capture();
     s_captureRow = s_pendingCapture = -1;
+    s_kbmCaptureRow = s_kbmPending = -1;
     s_pendingHotkey = -1;
     hotkeys::captureCancel();
 }
 
 bool rebindingNow() {
-    return s_captureRow >= 0 || s_pendingCapture >= 0 || s_pendingHotkey >= 0 || hotkeys::capturing() ||
+    return s_captureRow >= 0 || s_pendingCapture >= 0 || s_kbmCaptureRow >= 0 || s_kbmPending >= 0 || s_pendingHotkey >= 0 ||
+           hotkeys::capturing() ||
            (s_navBackTb && tbNow() < s_navBackTb);
 }
 
@@ -2966,9 +3009,14 @@ void pageTouch() {
 void pageControls() {
     const auto rows = controlRows();
     finishCapture(rows);
+    if (finishKbmCapture()) s_changed = true;
     if (s_pendingCapture >= 0 && !acceptHeld()) {
         startCapture(s_pendingCapture);
         s_pendingCapture = -1;
+    }
+    if (s_kbmPending >= 0 && !acceptHeld() && !(SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK)) {
+        startKbmCapture(s_kbmPending);
+        s_kbmPending = -1;
     }
     if (s_pendingHotkey >= 0 && !acceptHeld()) {
         hotkeys::captureStart(s_pendingHotkey, s_padDevice);
@@ -3022,9 +3070,11 @@ void pageControls() {
                                   "Space crawl, H punch, E action, U weapon, N lowers it, F first person view, 1 / 2 items / weapons, Tab "
                                   "pause, Esc codec. Both: WASD move, Left Shift + WASD walk, I / J / K / L corner view, the "
                                   "mouse looks around in first person; in menus H or Enter confirms, Space or Backspace "
-                                  "cancels. GameCube keys: the GameCube buttons as bound below. The game's prompts show "
-                                  "the keys while you play with the keyboard.");
+                                  "cancels. Each key can be changed below (on the keyboard's page). GameCube keys: the "
+                                  "GameCube buttons as bound below. The game's prompts show the keys while you play "
+                                  "with the keyboard.");
         static const char* const kNames[] = {"LAYOUT B (KEYS + MOUSE)", "LAYOUT A (KEYBOARD)", "GAMECUBE KEYS"};
+        // (your own keys, set below, stay on top of either layout)
         const int cur = std::clamp(st.keyboardLayout, 0, 2);
         const int next = choiceStep(cur, 3, selector("kblayout", kNames[cur], cur > 0, cur < 2, sel), sel);
         if (next != cur) {
@@ -3242,27 +3292,50 @@ void pageControls() {
         ImGui::PopID();
     }
     if (!s_padDevice && settings::get().keyboardLayout != 2) {
-        // the Master Collection layouts are fixed (Konami's); GameCube keys can be bound below
-        const bool a = settings::get().keyboardLayout == 1;
+        // the Master Collection layouts (Konami's keys) with the player's own keys on top (input.cpp)
+        settings::Settings& st = settings::get();
+        const bool a = st.keyboardLayout == 1;
         heading(a ? "KEYBOARD: LAYOUT A" : "KEYBOARD AND MOUSE: LAYOUT B");
-        const char* const help = "Metal Gear Solid 2's Master Collection layout (Keyboard layout above). Choose GameCube "
-                                 "keys there to bind keys yourself.";
-        const std::pair<const char*, const char*> keys[] = {
-            {"Move / walk", "W A S D / LEFT SHIFT + W A S D"},
-            {"Crawl (a roll while running)", "SPACE"},
-            {"Punch", a ? "H" : "F"},
-            {"Action", "E"},
-            {"Weapon (hold to aim, let go to fire)", a ? "U" : "LEFT CLICK"},
-            {"First person view (hold)", a ? "F" : "WHEEL CLICK / C"},
-            {"Look around in first person", "MOUSE"},
-            {"Items: switch / window (hold)", a ? "1 / 9" : "Q"},
-            {"Weapons: switch / window (hold)", a ? "2 / 0" : "R"},
-            {"Corner view", "I J K L"},
-            {"Pause", a ? "TAB" : "2"},
-            {"Codec", a ? "ESC" : "1 / TAB"},
-            {"Menus: confirm / cancel", "H, ENTER / SPACE, BACKSPACE"},
-        };
-        for (const auto& [what, key] : keys) infoRow(what, key, help, kText);
+        if (toggleRow("Aim with the right mouse button", st.aimMouse,
+                      "As in Metal Gear Solid V: hold the right mouse button to raise the weapon, click the left "
+                      "one to fire; let go of the right button without firing to put the weapon down. The left "
+                      "button alone punches. Off: the Weapon key below (hold to aim, let go to fire)."))
+            s_changed = true;
+        const int count = settings::kKbmActionCount;
+        for (int i = 0; i < count; i++) {
+            if (st.aimMouse && (i == settings::KbmWeapon || i == settings::KbmLower)) continue;  // (the mouse has them)
+            ImGui::PushID(1000 + i);
+            const bool capturing = s_kbmCaptureRow == i || s_kbmPending == i;
+            std::string text;
+            if (capturing) {
+                text = "PRESS A KEY OR MOUSE BUTTON...";
+            } else {
+                for (int c : input::kbmInputs(i)) text += (text.empty() ? "" : " / ") + input::kbmInputLabel(c);
+                if (text.empty()) text = "-";
+            }
+            const bool own = !st.kbmBinds[size_t(i)].empty();
+            const bool idle = !rebindingNow();
+            const bool pressed = buttonRow(input::kbmActionLabel(i), text.c_str(),
+                                           "Enter or A (or a click), then the new key or mouse button. Delete or a "
+                                           "right-click on the row: nothing. Esc cancels.",
+                                           capturing ? kGold : own ? kAmber : kText);
+            const bool sel = s_rowSel[s_section] == s_row - 1;
+            if (pressed && idle) s_kbmPending = i;  // listens once the click / A / Enter is let go
+            if (idle && (ImGui::IsItemClicked(ImGuiMouseButton_Right) || (sel && s_in.clear))) {
+                input::kbmBind(i, 0);
+                s_changed = true;
+            }
+            ImGui::PopID();
+        }
+        infoRow("Menus: confirm / cancel", "H, ENTER / SPACE, BACKSPACE",
+                "In menus, the title and the codec these keys always confirm and cancel; the pause and codec keys "
+                "above close the codec.",
+                kText);
+        infoRow("Look around in first person", "MOUSE", "Mouse look speed and Raw mouse look above.", kText);
+        if (input::kbmCustomized() &&
+            buttonRow("Reset keys", a ? "LAYOUT A'S KEYS" : "LAYOUT B'S KEYS",
+                      "Back to the Master Collection layout's own keys (the layout chosen above)."))
+            input::kbmResetBindings(), s_changed = true;
         return;
     }
     heading("GAMECUBE CONTROLLER");

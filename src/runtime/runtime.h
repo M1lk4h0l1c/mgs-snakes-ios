@@ -277,6 +277,15 @@ bool mgs2LayoutInUse();
 // a Master Collection keyboard layout is chosen and the keyboard or mouse was used last (prompts)
 bool kbmPromptsInUse();
 int kbmLayout();  // the Master Collection keyboard layout: 0 B (keyboard and mouse), 1 A
+// the keyboard's actions (settings.h KbmId) for the menu and the prompts: their inputs (scancodes > 0,
+// mouse buttons < 0: -1 left, -2 right, -3 middle, -6 / -7 side), names and the player's own binding
+const char* kbmActionLabel(int action);
+std::vector<int> kbmInputs(int action);
+std::string kbmInputName(int code);   // as stored ("Space", "Mouse Left")
+std::string kbmInputLabel(int code);  // for the menu ("SPACE", "LEFT CLICK")
+void kbmBind(int action, int code);   // (0: nothing)
+void kbmResetBindings();
+bool kbmCustomized();
 // Start held on port 1 for the game while on (hle_game.cpp: Skip intro logos skips the intro)
 void holdStartForGame(bool on);
 bool isPlayStation(int sdlGamepadType);  // an SDL_GamepadType of a PS3 / PS4 / PS5 controller
