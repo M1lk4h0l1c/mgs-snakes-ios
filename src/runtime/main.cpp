@@ -23,6 +23,10 @@
 #else
 #include <execinfo.h>
 #endif
+#if defined(R2_IOS)
+// iOS: SDL runs the app through UIApplicationMain and calls SDL_main (main below, renamed)
+#include <SDL3/SDL_main.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <pthread.h>
@@ -75,6 +79,9 @@ static long gettid() {  // (macOS has no gettid: the thread's system-wide id)
 #include "table.h"
 #include "code_patch.h"
 #include "file_mods.h"
+#if defined(R2_IOS)
+#include "bridge.h"
+#endif
 
 #if !defined(_WIN32)
 // This program's file (Linux: /proc/self/exe; macOS: the loader's, inside Twin Snakes Recomp.app;
@@ -302,6 +309,17 @@ void restartGame(bool toLauncher) {
         return;
     }
     std::this_thread::sleep_for(std::chrono::seconds(10));
+    quit(0);
+#elif defined(R2_IOS)
+    // iOS cannot replace its process. Remember what the next start should do, flush the player's
+    // data and exit; opening the app again applies it.
+    settings::Settings& next = settings::get();
+    next.iosNextLaunch = toLauncher ? 2 : 1;
+    settings::save();
+    state::finishWrites();
+    cardFlushNow();
+    logf("main", "restart: closing; the next start goes %s", toLauncher ? "to the launcher" : "into the game");
+    fflush(stderr);
     quit(0);
 #elif !defined(_WIN32)
     // Linux: the process replaces itself (same PID: Steam, gamescope and an AppImage's mount
@@ -1253,13 +1271,13 @@ static std::string findDisc(int number, const std::string& gameId) {
     std::vector<fs::path> dirs = {fs::current_path()};
     if (const char* base = SDL_GetBasePath()) dirs.push_back(fs::path(std::u8string(base, base + strlen(base))));
     if (const char* ai = getenv("APPIMAGE")) dirs.push_back(fs::path(ai).parent_path());
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(R2_IOS)
     // macOS: the folder holding Twin Snakes Recomp.app (the base path is its Contents/Resources/)
     if (const char* base = SDL_GetBasePath()) dirs.push_back(fs::path(base).parent_path().parent_path().parent_path().parent_path());
 #endif
     // the user folder (the portable one; Android/data/<package>/files, reachable over USB)
     if (const std::string u = rt::mods::userDir(); !u.empty()) dirs.push_back(fs::path(std::u8string(u.begin(), u.end())));
-#if !defined(_WIN32) && !defined(__ANDROID__)
+#if !defined(_WIN32) && !defined(__ANDROID__) && !defined(R2_IOS)
     if (const char* home = getenv("HOME")) {
         dirs.push_back(fs::path(home) / "Emulation/roms/gc");
         dirs.push_back(fs::path(home) / "Emulation/roms/gamecube");
@@ -1416,9 +1434,11 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     s_argv = argv;
 #endif
-#ifdef __ANDROID__
-    // relative paths (saves/, R2_* dumps) land in the app's shared storage folder
+#if defined(__ANDROID__) || defined(R2_IOS)
+    // relative paths (saves/, R2_* dumps) land in the app's user folder
     if (const std::string u = mods::userDir(); !u.empty()) chdir(u.c_str());
+#endif
+#ifdef __ANDROID__
     // the back button / gesture opens the menu (as F1) instead of closing the app
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 #endif
@@ -1493,6 +1513,11 @@ int main(int argc, char** argv) {
     logSessionHeader(argc, argv);
     rt::sysinfo::logStart();
     settings::load();  // after eventsInit: logging needs the time base
+#if defined(R2_IOS)
+    // Large, reproducible disc images do not belong in an iCloud backup.
+    if (const int n = rt::ios::excludeDiscsFromBackup(mods::userDir()); n > 0)
+        logf("disc", "%d disc image(s) excluded from iCloud backup", n);
+#endif
     // --import-dolphin[=saves,textures,codes]: bring this game's things over from Dolphin, exit
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "--import-dolphin", 16) && (argv[i][16] == 0 || argv[i][16] == '='))

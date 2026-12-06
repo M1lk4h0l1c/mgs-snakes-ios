@@ -26,7 +26,9 @@
 #endif
 #ifdef __APPLE__
 // macOS: memory and the model through sysctl / the Mach host statistics, the parent through libproc
+#ifndef R2_IOS
 #include <libproc.h>
+#endif
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #else
@@ -87,9 +89,11 @@ std::string parentName() {
         }
     CloseHandle(snap);
     return name;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) && !defined(R2_IOS)
     char b[2 * MAXCOMLEN + 1] = "";
     return proc_name(int(getppid()), b, sizeof b) > 0 ? std::string(b) : std::string();
+#elif defined(R2_IOS)
+    return {};
 #else
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/comm", int(getppid()));
@@ -187,6 +191,8 @@ void logStart() {
     const std::string pkg = std::string(package) + (mods::dataDirGiven() ? ", its data in the folder given (--data or RecompLauncher's)"
                                                      : mods::portable() ? ", portable (user folder next to the program)"
                                                                         : ", installed");
+#elif defined(R2_IOS)
+    const std::string pkg = std::string(package) + ", iOS app";
 #elif defined(__APPLE__)
     const std::string pkg = std::string(package) + ", macOS app";
 #else
@@ -215,10 +221,17 @@ void logStart() {
         avail = (u64(vm.free_count) + u64(vm.inactive_count) + u64(vm.purgeable_count)) * u64(page);
     logf("pc", "%u hardware threads; RAM %llu MiB, %llu MiB free or reclaimable", cores, (unsigned long long)(total >> 20),
          (unsigned long long)(avail >> 20));
+#if defined(R2_IOS)
+    const std::string model = sysctlText("hw.model"), machine = sysctlText("hw.machine"),
+                      os = sysctlText("kern.osproductversion"), build = sysctlText("kern.osversion");
+    logf("pc", "iOS %s (%s), iOS %s (%s)", model.empty() ? "device" : model.c_str(),
+         machine.empty() ? "?" : machine.c_str(), os.empty() ? "?" : os.c_str(), build.empty() ? "?" : build.c_str());
+#else
     const std::string model = sysctlText("hw.model"), chip = sysctlText("machdep.cpu.brand_string"),
                       os = sysctlText("kern.osproductversion");
     logf("pc", "Mac %s, %s, macOS %s", model.empty() ? "?" : model.c_str(), chip.empty() ? "?" : chip.c_str(),
          os.empty() ? "?" : os.c_str());
+#endif
 #else
     struct ::sysinfo si{};
     ::sysinfo(&si);

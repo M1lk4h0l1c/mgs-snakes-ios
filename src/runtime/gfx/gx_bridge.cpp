@@ -232,6 +232,13 @@ void precompileShaders() {
 bool launcherWanted(int argc, char** argv) {
     if (const char* e = getenv("R2_LAUNCHER"); e && *e) return *e == '1';
     if (envFlag("R2_BACKGROUND") || envFlag("R2_HEADLESS") || getenv("R2_INPUT") || envFlag("R2_MENU")) return false;
+    if (settings::Settings& s = settings::get(); s.iosNextLaunch != 0) {
+        const bool toLauncher = s.iosNextLaunch == 2;
+        s.iosNextLaunch = 0;
+        settings::save();
+        logf("gfx", "iOS close/reopen: starting in the %s", toLauncher ? "launcher" : "game");
+        return toLauncher;
+    }
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--launcher")) return true;
         if (!strcmp(argv[i], "--no-launcher") || !strcmp(argv[i], "--play")) return false;

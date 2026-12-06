@@ -3,6 +3,9 @@ project(mgs_snakes LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
+if(APPLE)
+    enable_language(OBJCXX)  # ios/bridge.mm
+endif()
 # macOS: Apple Silicon only (memory.cpp's fault handler reads AArch64's exception state)
 if(APPLE AND NOT IOS)
     if(CMAKE_OSX_ARCHITECTURES)
@@ -380,6 +383,32 @@ elseif(ANDROID)
     target_compile_options(mgs_snakes PRIVATE -fno-strict-aliasing -fno-stack-protector)
     target_link_options(mgs_snakes PRIVATE -Wl,-z,max-page-size=16384 -Wl,--no-undefined)
     target_link_libraries(mgs_snakes PRIVATE android log dl)
+elseif(IOS)
+    # iOS: position-independent (save states then load only within a session), no stack
+    # protector (as the generated code). Built as a flat Twin Snakes Recomp.app.
+    target_compile_definitions(mgs_snakes PRIVATE R2_IOS=1)
+    target_compile_options(mgs_snakes PRIVATE -fno-strict-aliasing -fno-stack-protector)
+    target_link_libraries(mgs_snakes PRIVATE "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers")
+    target_include_directories(mgs_snakes PRIVATE "${CMAKE_SOURCE_DIR}/ios")
+    target_sources(mgs_snakes PRIVATE ios/bridge.mm)
+    set_source_files_properties(ios/bridge.mm PROPERTIES COMPILE_FLAGS -fobjc-arc)
+    set_target_properties(mgs_snakes PROPERTIES
+        MACOSX_BUNDLE TRUE
+        OUTPUT_NAME "Twin Snakes Recomp"
+        MACOSX_BUNDLE_BUNDLE_NAME "Twin Snakes Recomp"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.gminustwo.mgssnakes"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${R2_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${R2_VERSION}"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/ios/Info.plist.in")
+    # iOS bundle resources: the menu font and home-screen icons (the app bundle is flat).
+    add_custom_command(TARGET mgs_snakes POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/ios/font/DejaVuSansCondensed.ttf" "$<TARGET_BUNDLE_DIR:mgs_snakes>/font.ttf"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/ios/font/LICENSE" "$<TARGET_BUNDLE_DIR:mgs_snakes>/font-LICENSE.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/ios/icons" "$<TARGET_BUNDLE_DIR:mgs_snakes>"
+        COMMENT "Staging iOS resources")
 elseif(APPLE)
     # macOS: position-independent (the arm64 loader requires it; save states then load only
     # within a session, as on Android), no stack protector (as the generated code), a 16 MiB

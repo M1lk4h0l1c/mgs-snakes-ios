@@ -79,6 +79,7 @@ void set(const std::string& key, const std::string& value) {
     Settings& s = s_settings;
     const int n = atoi(value.c_str());
     if (key == "launcher") s.launcher = parseBool(value);
+    else if (key == "ios_next_launch") s.iosNextLaunch = std::clamp(n, 0, 2);
     // (an "fd:<n>" path - an Android document's descriptor - meant something only in the run that
     // opened it: never kept; the app remembers the documents themselves)
     else if (key == "disc_path") s.discPath = value.rfind("fd:", 0) == 0 ? std::string() : value;
@@ -92,6 +93,8 @@ void set(const std::string& key, const std::string& value) {
     }
     else if (key == "fps") { for (int f : kFpsChoices) if (f == n) s.fps = n; }
     else if (key == "show_fps") s.showFps = parseBool(value);
+    else if (key == "fps_margin") s.fpsMargin = std::clamp(n, 0, 120);
+    else if (key == "fps_right") s.fpsRight = parseBool(value);
     else if (key == "ubershaders") s.ubershaders = parseBool(value);
     else if (key == "precompile_shaders") s.precompileShaders = parseBool(value);
     else if (key == "full_cpu_speed") s.fullCpuSpeed = parseBool(value);
@@ -255,7 +258,7 @@ void load() {
             s_settings.ubershaders = false;  // (a faster start: they take long to compile there)
             logf("config", "first start on a Steam Deck: fullscreen, aspect of the screen, no texture prefetch, no ubershaders");
         } else {
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
             // the first start on Android: the picture as wide as the screen (wider phones get
             // 21:9 and bars), rendered at 960 lines rather than the screen's own (a phone's GPU)
             s_settings.fullscreen = true;
@@ -263,6 +266,18 @@ void load() {
             s_settings.resolution = Resolution::X2;
             s_settings.ubershaders = false;
             logf("config", "first start on Android: aspect of the screen, 960p");
+#elif defined(R2_IOS)
+            // the first start on iOS: 16:9 (the screen's safe bars on a phone/foldable), 960p,
+            // and the GameCube layout the touch controls are drawn for.
+            s_settings.fullscreen = true;
+            s_settings.aspect = Aspect::R16_9;
+            s_settings.resolution = Resolution::X2;
+            s_settings.ubershaders = false;
+            s_settings.buttonLayout = 1;
+            s_settings.buttonPrompts = ButtonPrompts::GameCube;
+            s_settings.discordPresence = false;
+            s_settings.fullCpuSpeed = false;
+            logf("config", "first start on iOS: fullscreen, 16:9, 960p, GameCube layout and prompts");
 #endif
         }
     }
@@ -337,6 +352,8 @@ bool save() {
     fprintf(f, "disc2_path=%s\n", kept(s.disc2Path).c_str());
     fprintf(f, "# the launcher (these settings before the game starts); 0: straight into the game\n");
     fprintf(f, "launcher=%d\n", s.launcher);
+    if (s.iosNextLaunch != 0)
+        fprintf(f, "# iOS close/reopen: 1 next start goes into the game, 2 opens the launcher\nios_next_launch=%d\n", s.iosNextLaunch);
     fprintf(f, "fullscreen=%d\n", s.fullscreen);
     fprintf(f, "# 0 window size, 1 480p, 2 960p, 3 1440p, 4 2160p (4K)\n");
     fprintf(f, "resolution=%d\n", int(s.resolution));
@@ -348,6 +365,10 @@ bool save() {
     fprintf(f, "aspect=%d\n", int(s.aspect));
     fprintf(f, "fps=%d\n", s.fps);
     fprintf(f, "show_fps=%d\n", s.showFps);
+    fprintf(f, "# extra distance from the safe-area corner for the FPS overlay, points (0-120)\n");
+    fprintf(f, "fps_margin=%d\n", s.fpsMargin);
+    fprintf(f, "# FPS overlay in the top-right corner (1) or top-left (0)\n");
+    fprintf(f, "fps_right=%d\n", s.fpsRight);
     fprintf(f, "# a generic shader draws objects whose own shader is still compiling (no pop-in)\n");
     fprintf(f, "ubershaders=%d\n", s.ubershaders);
     fprintf(f, "# every shader this PC has seen compiled before the game starts (0: start at once, shaders compile in play)\n");

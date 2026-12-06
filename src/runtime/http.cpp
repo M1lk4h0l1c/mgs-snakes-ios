@@ -12,6 +12,8 @@
 #elif defined(__ANDROID__)
 #include <jni.h>
 #include <SDL3/SDL_system.h>
+#elif defined(R2_IOS)
+#include "bridge.h"
 #else
 #include <dlfcn.h>
 #endif
@@ -171,6 +173,19 @@ Response fetch(const Request& r) {
     return out;
 }
 
+#elif defined(R2_IOS)
+// iOS: NSURLSession (ios/bridge.mm) uses the system's TLS, certificates and proxy settings.
+Response fetch(const Request& r) {
+    Response out;
+    const rt::ios::HttpResponse res = rt::ios::httpFetch(r.url, r.post, r.contentType, r.userAgent, r.headers, r.timeoutSeconds);
+    if (!res.ok) return out;
+    out.ok = true;
+    out.status = res.status;
+    Sink sink{r, out};
+    sink.total = u64(res.body.size());
+    if (!res.body.empty()) out.ok = sink.write(res.body.data(), res.body.size());
+    return out;
+}
 #else
 // libcurl from the system (every desktop Linux and SteamOS has libcurl.so.4), loaded when first
 // needed: no build-time dependency, and the system's certificates.

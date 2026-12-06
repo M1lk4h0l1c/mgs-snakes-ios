@@ -9,6 +9,7 @@
 // takes touches as clicks: menuTouch below). Arrange controls (the CONTROLS page) moves, resizes
 // and hides each one; the setting touch_layout keeps that (issue #13).
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include <aurora/aurora.h>
@@ -78,27 +79,40 @@ struct Over {
 };
 
 // The default layout, in units of the screen's height (landscape) from the corners and edges.
-Place defaultPlace(int i, float w, float h) {
-    const float u = std::min(w, h), m = 0.04f * u;
-    const float ax = w - m - 0.28f * u, ay = h - m - 0.22f * u;  // A: the right thumb's middle
+// Safe-area insets keep the controls off the notch, the home indicator and rounded corners.
+float s_w = 0.f, s_h = 0.f;  // screen size in ImGui's points (the last frame's)
+SDL_Rect s_safe{0, 0, 0, 0}; // usable area in the same points
+bool s_sizeDirty = true;
+struct Box {
+    float x, y, w, h;
+};
+Box safeBox() {
+    if (s_safe.w > 0 && s_safe.h > 0)
+        return {float(s_safe.x), float(s_safe.y), float(s_safe.w), float(s_safe.h)};
+    return {0.f, 0.f, s_w, s_h};
+}
+Place defaultPlace(int i) {
+    const Box b = safeBox();
+    const float u = std::min(b.w, b.h), m = 0.04f * u;
+    const float ax = b.x + b.w - m - 0.28f * u, ay = b.y + b.h - m - 0.22f * u;  // A: the right thumb's middle
     switch (i) {
-    case Stick: return {m + 0.21f * u, h - m - 0.21f * u, 0.17f * u};
-    case CStick: return {w - m - 0.40f * u, 0.30f * u, 0.075f * u};
-    case DPad: return {m + 0.36f * u, 0.32f * u, 0.11f * u};
+    case Stick: return {b.x + m + 0.21f * u, b.y + b.h - m - 0.21f * u, 0.17f * u};
+    case CStick: return {b.x + b.w - m - 0.40f * u, b.y + 0.30f * u, 0.075f * u};
+    case DPad: return {b.x + m + 0.36f * u, b.y + 0.32f * u, 0.11f * u};
     case A: return {ax, ay, 0.105f * u};
     case B: return {ax - 0.19f * u, ay + 0.11f * u, 0.07f * u};
     case X: return {ax + 0.20f * u, ay - 0.06f * u, 0.07f * u};
     case Y: return {ax - 0.05f * u, ay - 0.20f * u, 0.07f * u};
     case Z: return {ax + 0.20f * u, ay - 0.23f * u, 0.062f * u};
-    case L: return {m + 0.10f * u, 0.32f * u, 0.075f * u};
-    case R: return {w - m - 0.10f * u, 0.32f * u, 0.075f * u};
-    case Start: return {w * 0.5f, m + 0.06f * u, 0.06f * u};
-    case Codec: return {w * 0.5f + 0.15f * u, m + 0.06f * u, 0.055f * u};
-    case Pause: return {w * 0.5f - 0.15f * u, m + 0.06f * u, 0.055f * u};
+    case L: return {b.x + m + 0.10f * u, b.y + 0.32f * u, 0.075f * u};
+    case R: return {b.x + b.w - m - 0.10f * u, b.y + 0.32f * u, 0.075f * u};
+    case Start: return {b.x + b.w * 0.5f, b.y + m + 0.06f * u, 0.06f * u};
+    case Codec: return {b.x + b.w * 0.5f + 0.15f * u, b.y + m + 0.06f * u, 0.055f * u};
+    case Pause: return {b.x + b.w * 0.5f - 0.15f * u, b.y + m + 0.06f * u, 0.055f * u};
     // (the top middle: the game's HUD sits at the corners - the LIFE bar, the radar)
-    case SaveState: return {w * 0.5f - 0.30f * u, m + 0.06f * u, 0.05f * u};
-    case LoadState: return {w * 0.5f + 0.30f * u, m + 0.06f * u, 0.05f * u};
-    default: return {m + 0.05f * u, 0.16f * u, 0.045f * u};  // MenuBtn (under the LIFE bar)
+    case SaveState: return {b.x + b.w * 0.5f - 0.30f * u, b.y + m + 0.06f * u, 0.05f * u};
+    case LoadState: return {b.x + b.w * 0.5f + 0.30f * u, b.y + m + 0.06f * u, 0.05f * u};
+    default: return {b.x + m + 0.05f * u, b.y + 0.16f * u, 0.045f * u};  // MenuBtn (under the LIFE bar)
     }
 }
 
@@ -113,13 +127,12 @@ struct Finger {
     bool released = false;  // lifted before that: kept for one more poll, so a quick tap still presses
 };
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(R2_IOS)
 constexpr bool kPlatform = true;
 #else
 constexpr bool kPlatform = false;
 #endif
 bool s_init = false, s_forced = false, s_visible = false;
-float s_w = 0.f, s_h = 0.f;  // screen size in ImGui's points (the last frame's)
 std::vector<Finger> s_fingers;
 Over s_over[kCtlCount];
 std::string s_overFrom = "\x01";  // the touch_layout s_over was read from
@@ -170,7 +183,7 @@ void placeAll() {
     readLayout();
     const float size = float(settings::get().touchSize) / 100.f;
     for (int i = 0; i < kCtlCount; i++) {
-        Place p = defaultPlace(i, s_w, s_h);
+        Place p = defaultPlace(i);
         const Over& o = s_over[i];
         if (o.moved) {
             p.x = o.fx * s_w, p.y = o.fy * s_h, p.r *= o.scale;
@@ -214,18 +227,32 @@ bool inStickZone(float x, float y) {
     return !s.hidden && std::hypot(x - s.x, y - s.y) <= s.r * 2.6f;
 }
 
+void updateSafeArea() {
+    s_sizeDirty = false;
+    SDL_Rect r{0, 0, int(s_w), int(s_h)};
+    if (SDL_Window* win = aurora_get_window(); !win || !SDL_GetWindowSafeArea(win, &r) || r.w <= 0 || r.h <= 0)
+        r = {0, 0, int(s_w), int(s_h)};
+    if (r.x != s_safe.x || r.y != s_safe.y || r.w != s_safe.w || r.h != s_safe.h) {
+        if (s_w > 0.f && s_h > 0.f)
+            logf("input", "touch: safe area %dx%d at %d,%d (window %dx%d)", r.w, r.h, r.x, r.y, int(s_w), int(s_h));
+        s_safe = r;
+    }
+}
+
 void screenSize() {
-    if (s_w > 0.f) return;
+    if (s_w > 0.f && !s_sizeDirty) return;
     int w = 0, h = 0;
     if (SDL_Window* win = aurora_get_window()) SDL_GetWindowSize(win, &w, &h);
     s_w = float(w), s_h = float(h);
+    updateSafeArea();
 }
 
 void initOnce() {
     if (s_init) return;
     s_init = true;
     s_forced = envFlag("R2_TOUCH");
-    s_visible = kPlatform || s_forced;  // until a controller is used
+    // A controller connected at launch means the touch controls stay hidden.
+    s_visible = s_forced || !SDL_HasGamepad();
 }
 
 // --- Arrange controls ---------------------------------------------------------------------------
@@ -520,6 +547,15 @@ void touchScriptTick() {
 void touchEvent(const void* p) {
     initOnce();
     const SDL_Event& e = *static_cast<const SDL_Event*>(p);
+    switch (e.type) {
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+        s_sizeDirty = true;  // fold/unfold, rotation, Stage Manager
+        return;
+    default: break;
+    }
     const bool finger = e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION ||
                         e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED;
     if (s_editing) {
@@ -540,6 +576,13 @@ void touchEvent(const void* p) {
     if (finger && s_menuFinger.down) s_menuFinger = {};  // (the menu closed under the finger)
     if (!enabled()) return;
     switch (e.type) {
+    case SDL_EVENT_GAMEPAD_ADDED:
+        if (!s_forced) s_visible = false, s_fingers.clear();
+        return;
+    case SDL_EVENT_GAMEPAD_REMOVED:
+        if (!s_forced && !SDL_HasGamepad()) s_visible = true;
+        s_fingers.clear();
+        return;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         if (!s_forced) s_visible = false, s_fingers.clear();
         return;
@@ -570,6 +613,7 @@ void touchEvent(const void* p) {
         return;
     }
     if (e.type == SDL_EVENT_FINGER_DOWN) {
+        if (!s_visible && !s_forced && SDL_HasGamepad()) return;  // a controller is in use
         if (!s_visible) logf("input", "touch: on-screen controls shown");
         s_visible = true;
         Finger f{t.fingerID, hit(x, y), x, y, 0.f, 0.f, SDL_GetTicksNS(), false};
@@ -650,7 +694,11 @@ void touchDraw() {
     if (!ctx || !ctx->WithinFrameScope) return;
     initOnce();
     const ImGuiIO& io = ImGui::GetIO();
-    s_w = io.DisplaySize.x, s_h = io.DisplaySize.y;
+    if (io.DisplaySize.x != s_w || io.DisplaySize.y != s_h) {
+        s_w = io.DisplaySize.x, s_h = io.DisplaySize.y;
+        s_sizeDirty = true;
+    }
+    if (s_sizeDirty) updateSafeArea();
     if (s_w <= 0.f || menuOpen()) return;
     if (!s_editing && (!enabled() || !s_visible)) return;
     placeAll();

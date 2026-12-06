@@ -15,7 +15,8 @@ ISO/GCM (NKit ISOs too), WIA or GCZ - for the downloads as for your own build. E
 is recompiled from its own discs, so all three run as they are, with their own saves.
 
 **Downloads**: Windows (zip), Linux / Steam Deck (AppImage), macOS (Apple Silicon, zip) and
-Android (APK, experimental) builds are on the [Releases](../../releases) page. They contain the
+Android (APK, experimental) builds are on the [Releases](../../releases) page; the iOS IPA is
+built from source for now (see Building (iOS)). They contain the
 game's code in recompiled form, none of its data: start the program and choose your disc images
 on the launcher's disc page (type or paste a path, pick it in the file dialog, or find it in the
 built-in browser). Disc 2 next to disc 1 is found by itself. Or build it yourself (below): the
@@ -27,9 +28,22 @@ updates itself from the compat downloads.
 
 > Status: playable on Windows, Linux (also as an AppImage for the Steam Deck) and macOS, with
 > sound, widescreen and ultrawide, the port's menu, cheats, save states, texture packs, Discord
-> Rich Presence and RetroAchievements; the Android build is experimental (see below). Played
-> through disc 1 and into disc 2 (the change of discs works in play); disc 2 has had less
+> Rich Presence and RetroAchievements; the Android and iOS builds are experimental (see below).
+> Played through disc 1 and into disc 2 (the change of discs works in play); disc 2 has had less
 > testing.
+
+## iOS build
+
+This fork adds an iOS/iPadOS build for iPhone, iPad and iPhone Duo. It runs on iOS 27.2 or newer,
+needs no JIT, and builds one unsigned arm64 IPA from your own discs with:
+
+```bash
+tools/build_ios.sh
+```
+
+It includes on-screen touch controls, Bluetooth controller support, safe-area layouts, the port
+menu and the same recompiled game. See [ios/README.md](ios/README.md) for the build details, the
+LiveContainer memory fix and the single IPA the build produces.
 
 ## What's in it
 
@@ -114,8 +128,8 @@ Known limits:
 
 - The game runs at 60 fps. Higher frame rates are not supported yet: the game's logic is tied to
   its frame rate.
-- A save state loads only into the version that made it (on macOS and Android, only in the same
-  session). The game's own saves on the memory card are not affected.
+- A save state loads only into the version that made it (on macOS, Android and iOS, only in the
+  same session). The game's own saves on the memory card are not affected.
 
 ## Building (Windows)
 
@@ -176,6 +190,43 @@ Open Anyway in System Settings > Privacy & Security (or run
 `xattr -dr com.apple.quarantine "Twin Snakes Recomp.app"`). Updates: the menu says when a new
 version is out and opens its page.
 
+## Building (iOS, iPhone and iPad)
+
+Requirements: iOS 27.2+, full Xcode 27.2 (not only the command line tools), CMake 3.25+, Ninja
+(or Make) and Python 3. How the port is put together and the LiveContainer fix are in
+[ios/README.md](ios/README.md).
+
+```bash
+tools/build_ios.sh --disc "<your Twin Snakes disc 1.rvz>"     # -> build/TwinSnakesRecomp-v<version>-ios-arm64.ipa
+```
+
+Without `--disc`, the first `assets/*Disc 1*` image is used. `--disc-eu` and `--disc-jp` add the
+European and Japanese releases to the same IPA. The IPA is unsigned and contains no game data:
+install it with SideStore, AltStore, Sideloadly, TrollStore or another tool that signs it on the
+device. **No JIT is needed**: the game's code is recompiled to ARM64 at build time. The target is
+iOS 27.2; older iOS versions are not supported.
+
+Put your disc images in the app's Documents folder in the Files app (`On My iPhone/iPad > Twin
+Snakes Recomp`), or choose **IMPORT** on the launcher's disc page. Both discs are remembered; disc
+2 is found and used by itself. Settings, the memory card, save states, texture packs, mods, codes
+and logs live in the same Documents folder.
+
+Controls: the on-screen GameCube pad (stick, C-stick, D-pad, A/B/X/Y/Z, L/R, START, CODEC, PAUSE,
+SAVE/LOAD and the MENU button) appears after a touch. A Bluetooth controller hides it and is used
+instead; Back + Start opens the port menu. The menu and launcher take taps. The game defaults to
+16:9, 960p and the GameCube button layout; iPad is landscape.
+
+iOS limits:
+
+- Discord Rich Presence is not available (iOS has no Discord IPC). Updates can be checked and the
+  release page opened, but the app cannot install an update itself.
+- Reset, Back to launcher and a save import close the app. Open it again; the next start applies
+  the action.
+- A save state loads only in the session that made it, as on macOS and Android.
+- Dolphin import is not available (Dolphin is not on iOS); copy files into Documents instead. The
+  RetroAchievements browser login is not offered; the in-app login works.
+- RecompLauncher is not available.
+
 ## Android (experimental)
 
 The APK (`TwinSnakesRecomp-v<version>-android-arm64.apk`) is for 64-bit ARM phones and handhelds
@@ -215,6 +266,7 @@ report one problem per issue. What to have at hand:
   - Windows: `user\logs` next to `mgs_snakes.exe`
   - Steam Deck / Linux: `~/.local/share/Twin Snakes Recomp/logs`
   - macOS: `~/Library/Application Support/Twin Snakes Recomp/logs`
+  - iOS: Files app > On My iPhone/iPad > Twin Snakes Recomp > `logs`
   - Android: `Android/data/io.github.gminustwo.mgssnakes/files/logs` (over USB from a PC)
   - Started from RecompLauncher: the **Log folder** button on the game's page there
 

@@ -8,9 +8,11 @@
 #ifdef _WIN32
 #include <windows.h>
 #elif defined(__APPLE__)
-// macOS: no memfd (a POSIX shared memory object, unlinked at once), no MAP_FIXED_NOREPLACE (a
+// Apple: no memfd (a POSIX shared memory object, unlinked at once), no MAP_FIXED_NOREPLACE (a
 // plain hint, checked below), Mach-O instead of ELF, and the PIE the arm64 loader insists on:
 // as on Android, a state loads only into the session that made it.
+#include <cerrno>
+#include <cstdlib>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -285,34 +287,75 @@ static u8* reserve(u64 fixed, u64 size) {
     return p == MAP_FAILED ? nullptr : static_cast<u8*>(p);
 }
 
+#if defined(__APPLE__)
+// iOS sandboxes can refuse POSIX shared memory (LiveContainer especially). A temporary file
+// mapped twice does the same job: both aliases see the same pages.
+static int appleMemStore() {
+    if (!envFlag("R2_MEM_TEMP")) {
+        char name[64];
+        snprintf(name, sizeof name, "/mgs_snakes_mem1.%d", int(getpid()));
+        int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0) {
+            shm_unlink(name);  // (the descriptor keeps it)
+            if (ftruncate(fd, kMem1Mapped) == 0) return fd;
+            close(fd);
+        }
+        logf("mem", "POSIX shared memory unavailable (errno %d); using a temporary file", errno);
+    }
+    const char* tmp = getenv("TMPDIR");
+    char path[512];
+    snprintf(path, sizeof path, "%s/mgs_snakes_mem1.XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    int fd = mkstemp(path);
+    if (fd < 0) {
+        logf("mem", "cannot create the temporary guest store in %s (errno %d)", tmp ? tmp : "/tmp", errno);
+        return -1;
+    }
+    unlink(path);  // (the descriptor keeps it)
+    if (ftruncate(fd, kMem1Mapped) != 0) {
+        logf("mem", "cannot size the temporary guest store (errno %d)", errno);
+        close(fd);
+        return -1;
+    }
+    logf("mem", "guest memory in a temporary file (%d MiB)", int(kMem1Mapped >> 20));
+    return fd;
+}
+#endif
+
 bool memInit() {
 #ifdef __ANDROID__
     // (bionic has memfd_create from API 30; shared memory of the platform's own from 26)
     s_mem1 = ASharedMemory_create("mgs_snakes_mem1", kMem1Mapped);
     if (s_mem1 < 0) return false;
 #elif defined(__APPLE__)
-    char name[64];
-    snprintf(name, sizeof name, "/mgs_snakes_mem1.%d", int(getpid()));
-    s_mem1 = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    s_mem1 = appleMemStore();
     if (s_mem1 < 0) return false;
-    shm_unlink(name);  // (the descriptor keeps it)
-    if (ftruncate(s_mem1, kMem1Mapped) != 0) return false;
 #else
     s_mem1 = memfd_create("mgs_snakes_mem1", 0);
     if (s_mem1 < 0 || ftruncate(s_mem1, kMem1Mapped) != 0) return false;
 #endif
     u8* base = reserve(kFixedGuestBase, 0x100000000ull);
-    if (!base) return false;
+    if (!base) {
+        logf("mem", "cannot reserve the 4 GiB guest address space (errno %d)", errno);
+        return false;
+    }
     for (u32 at : {0x80000000u, 0xC0000000u})
-        if (mmap(base + at, kMem1Mapped, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, s_mem1, 0) == MAP_FAILED) return false;
+        if (mmap(base + at, kMem1Mapped, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, s_mem1, 0) == MAP_FAILED) {
+            logf("mem", "cannot map MEM1 at %p (errno %d)", base + at, errno);
+            return false;
+        }
     // (0x7E000000-0x7FFFFFFF is translated by vm.cpp and never touched at g_base + a.)
     if (mprotect(base + kLockedCache, 0x10000, PROT_READ | PROT_WRITE) != 0 ||
-        mprotect(base + kPortArena, kPortArenaSize, PROT_READ | PROT_WRITE) != 0)
+        mprotect(base + kPortArena, kPortArenaSize, PROT_READ | PROT_WRITE) != 0) {
+        logf("mem", "cannot make the locked cache and port arena accessible (errno %d)", errno);
         return false;
+    }
     g_base = base;
     // the guest threads' stacks (made accessible per fiber, threads.cpp)
     s_stacks = reserve(kFixedStacks, u64(kMaxFibers) * kFiberStackSize);
-    if (!s_stacks) return false;
+    if (!s_stacks) {
+        logf("mem", "cannot reserve the guest stacks (errno %d)", errno);
+        return false;
+    }
     if (u64(g_base) != kFixedGuestBase || u64(s_stacks) != kFixedStacks)
         logf("mem", "guest memory at %p, stacks at %p (not the fixed addresses: save states of other sessions will not load)",
              g_base, s_stacks);

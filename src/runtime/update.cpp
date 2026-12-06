@@ -441,6 +441,8 @@ void checkWorker() {
     const char* suffix = "-windows-x64.zip";
 #elif defined(__ANDROID__)
     const char* suffix = "-android-arm64.apk";
+#elif defined(R2_IOS)
+    const char* suffix = "-ios-arm64.ipa";
 #elif defined(__APPLE__)
     const char* suffix = "-macos-arm64.zip";
 #elif defined(__aarch64__)
@@ -470,6 +472,8 @@ void checkWorker() {
 #endif
 #elif defined(__ANDROID__)
     const bool installable = false;
+#elif defined(R2_IOS)
+    const bool installable = false;  // iOS apps update through their install tool, not themselves
 #else
     const bool installable = getenv("APPIMAGE") != nullptr;
 #endif
@@ -534,7 +538,7 @@ void installWorker() {
     std::error_code ec;
     fs::create_directories(dir / "update", ec);
     part = dir / "update" / pathOf(asset);
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(R2_IOS)
     dest = fs::path(getenv("APPIMAGE"));
     part = dest;
     part += ".download";
@@ -587,7 +591,7 @@ void installWorker() {
         fail("Could not install the update: " + err + ". Nothing was changed; download it from the release page.");
         return;
     }
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(R2_IOS)
     chmod(part.c_str(), 0755);
     if (rename(part.c_str(), dest.c_str()) != 0) {
         fs::remove(part, ec2);
@@ -623,7 +627,7 @@ void init() {
     }
     if (fs::exists(dir / "update", ec)) fs::remove_all(dir / "update", ec);
     if (removed) logf("update", "the previous version's %d files removed", removed);
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(R2_IOS)
     if (const char* ai = getenv("APPIMAGE")) {
         std::error_code ec;
         fs::remove(std::string(ai) + ".download", ec);
@@ -684,6 +688,8 @@ void install() {
 std::string restartProgram() {
 #ifdef _WIN32
     return text(exeDir() / "mgs_snakes.exe");
+#elif defined(R2_IOS)
+    return "";
 #else
     const char* ai = getenv("APPIMAGE");
     return ai ? ai : "";

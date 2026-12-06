@@ -29,7 +29,7 @@
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(R2_IOS)
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -96,7 +96,7 @@ std::string s_area;  // the area in play, or the last one played (cutscenes); ""
 enum class Status : int { Unavailable, TestRun, Off, Looking, Connecting, Shown, Refused };
 std::atomic<int> s_status{int(Status::Unavailable)};
 
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) && !defined(R2_IOS)
 
 std::string json(const std::string& s) {
     std::string out = "\"";
@@ -462,12 +462,12 @@ void work() {
     }
 }
 
-#endif  // !__ANDROID__
+#endif  // !__ANDROID__ && !R2_IOS
 
 }  // namespace
 
 void init() {
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) && !defined(R2_IOS)
     const char* test = getenv("R2_DISCORD");
     if (test && !strcmp(test, "log")) {
         std::thread(dryRun).detach();

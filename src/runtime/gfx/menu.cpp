@@ -55,6 +55,9 @@
 #ifdef __ANDROID__
 #include <unistd.h>  // (close: a picked document that was not taken)
 #endif
+#if defined(R2_IOS)
+#include "bridge.h"
+#endif
 
 #include "../hotkeys.h"
 #include "../hw/musyx_dsp.h"
@@ -1218,14 +1221,28 @@ void pageGame(settings::Settings& s) {
         }
     } else {
         if (confirmRow("Reset game", "RESET", "PRESS AGAIN: RESET", s_confirmReset,
+#ifdef R2_IOS
+                       "Twin Snakes Recomp closes. Open it again to start over from the boot screen, like the console's "
+                       "reset button. What the game saved to its memory card and your save states are kept; progress "
+                       "since the last save is not."
+#else
                        "Start the game over from the boot screen, like the console's reset button. What the game saved to "
-                       "its memory card and your save states are kept; progress since the last save is not.")) {
+                       "its memory card and your save states are kept; progress since the last save is not."
+#endif
+                       )) {
             logf("menu", "reset");
             resetGame();
         }
         if (confirmRow("Back to launcher", "RESTART", "PRESS AGAIN: RESTART", s_confirmLauncher,
+#ifdef R2_IOS
+                       "Twin Snakes Recomp closes. Open it again to enter the launcher, where every setting can be "
+                       "changed before the game starts. The memory card and your save states are kept; progress since "
+                       "the last save is not."
+#else
                        "Start over in the launcher, where every setting can be changed before the game starts. The "
-                       "memory card and your save states are kept; progress since the last save is not.")) {
+                       "memory card and your save states are kept; progress since the last save is not."
+#endif
+                       )) {
             logf("menu", "back to launcher");
             resetGame(true);
         }
@@ -1286,7 +1303,7 @@ void pageGame(settings::Settings& s) {
             if (s.checkUpdates) update::check();
         }
     }
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(R2_IOS)
     {
         // Discord Rich Presence (discord.cpp): on and off at once
         const std::string help = "Your Discord profile shows that you're playing Twin Snakes Recomp, the area Snake is in and "
@@ -1295,12 +1312,14 @@ void pageGame(settings::Settings& s) {
         if (toggleRow("Discord Rich Presence", s.discordPresence, help.c_str())) s_changed = true;
     }
 #endif
+#ifndef R2_IOS
     if (confirmRow("Quit to desktop", "QUIT", "PRESS AGAIN: QUIT", s_confirmQuit,
                    "Close Twin Snakes Recomp. What the game saved to its memory card and your save states are kept; progress since the "
                    "last save is not.")) {
         logf("menu", "quit to desktop");
         quitToDesktop();
     }
+#endif
     heading("GAMEPLAY");
     if (toggleRow("Fast loading", s.fastDisc,
                   "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner. What the game "
@@ -1511,6 +1530,7 @@ void hdrTick() {
 
 void pageDisplay(settings::Settings& s) {
     heading("SCREEN");
+#ifndef R2_IOS
     {
         bool full = settings::fullscreenNow();  // (RecompLauncher's Big Picture: fullscreen for the session)
         if (toggleRow("Fullscreen", full, "Also F11 or Alt+Enter.")) {
@@ -1519,6 +1539,7 @@ void pageDisplay(settings::Settings& s) {
             s_changed = s_display = true;
         }
     }
+#endif
     if (enumRow("Internal resolution", s.resolution, settings::resolutionName,
                 "What the game renders at. Window size follows the window; 4K renders 2160 lines whatever the window size."))
         s_changed = s_display = true;
@@ -1612,6 +1633,26 @@ void pageDisplay(settings::Settings& s) {
     if (fpsRow("Frame rate", s.fps, "Above 60 the game runs more frames per second at its normal speed."))
         s_changed = s_display = true;
     if (toggleRow("Show frame rate", s.showFps, "Frames per second in the top-left corner.")) s_changed = true;
+    if (s.showFps) {
+        if (toggleRow("FPS on the right", s.fpsRight,
+                      "Move the frame-rate overlay to the top-right corner. Off: top-left, next to the touch controls' "
+                      "MENU button."))
+            s_changed = true;
+        static const int kMargins[] = {0, 8, 16, 24, 32, 40, 48, 64, 80, 100, 120};
+        constexpr int n = int(std::size(kMargins));
+        int cur = 0;
+        while (cur < n - 1 && kMargins[cur] < s.fpsMargin) cur++;
+        const bool sel = rowBegin("FPS margin",
+                                  "Extra distance from the safe-area corner for the frame-rate overlay, in points. "
+                                  "Raise it if a rounded screen corner cuts the counter off.");
+        char label[32];
+        snprintf(label, sizeof label, "%d PT", kMargins[cur]);
+        const int next = choiceStep(cur, n, selector("fpsmargin", label, cur > 0, cur < n - 1, sel), sel);
+        if (next != cur) {
+            s.fpsMargin = kMargins[next];
+            s_changed = true;
+        }
+    }
     if (toggleRow("Prepare shaders at start", s.precompileShaders,
                   s_launcher ? "Before the game starts, compiles every shader it has used on this device (PREPARING "
                                "SHADERS). Off: the game starts at once and objects may pop in while their shaders compile."
@@ -1623,6 +1664,7 @@ void pageDisplay(settings::Settings& s) {
                   "A shader seen for the first time is drawn with a generic one while it compiles: no pop-in, but more "
                   "GPU work."))
         s_changed = s_display = true;
+#if !defined(R2_IOS)
     if (cpuspeed::available()) {  // (SteamOS)
         const std::string help = "SteamOS keeps the CPU near its base clock unless a game asks for more; a Steam Deck then runs "
                                  "busy places at 30 fps. On: the CPU at full speed while the game runs, as it was when the game "
@@ -1632,6 +1674,7 @@ void pageDisplay(settings::Settings& s) {
             s_changed = true;
         }
     }
+#endif
 }
 
 const char* speakersLabel(settings::Speakers sp) {
@@ -1659,9 +1702,11 @@ void pageAudio(settings::Settings& s) {
         s_changed = true;
         audio::setSpeakers(int(s.speakers));
     }
+#ifndef R2_IOS
     if (toggleRow("Sound in background", s.backgroundAudio,
                   "Keep playing sound while another window has the focus. Off: silent until you come back."))
         s_changed = true;
+#endif
 }
 
 void infoRow(const char* text, const std::string& value, const char* help, ImU32 col);  // (below)
@@ -1926,7 +1971,7 @@ void pageAchievements(settings::Settings& s) {
             s_raUser = s.raUser;
             s_raUserInit = true;
         }
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(R2_IOS)
         {
             // ra_web_login.cpp (Red Two's): the same login on a page in the browser, where a password
             // manager or the browser's own can fill it in (and offers it again: the page keeps its address)
@@ -1972,6 +2017,7 @@ void pageAchievements(settings::Settings& s) {
                 s_raPassword.clear();
             }
         }
+#if !defined(R2_IOS)
         if (s_raDolphin < 0) s_raDolphin = ra::dolphinLoginAvailable() ? 1 : 0;
         if (s_raDolphin == 1 && buttonRow("Dolphin's login", "IMPORT",
                                           "Dolphin is logged in to RetroAchievements on this computer: use the same "
@@ -1979,6 +2025,7 @@ void pageAchievements(settings::Settings& s) {
             ra::importDolphinLogin(s_raNote);
             s_changed = false;  // (saved by the import)
         }
+#endif
     } else {
         s_raNote.clear();  // (logged in: the Account row says it)
         char b[160];
@@ -2178,6 +2225,11 @@ std::vector<BrowseEntry> browsePlaces() {
     add("Home", SDL_GetUserFolder(SDL_FOLDER_HOME));
     add("Downloads", SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS));
     add("Desktop", SDL_GetUserFolder(SDL_FOLDER_DESKTOP));
+#ifdef R2_IOS
+    add("Documents", mods::userDir().c_str());
+#else
+    add("Twin Snakes Recomp's folder", mods::userDir().c_str());
+#endif
 #ifdef _WIN32
     for (char d = 'C'; d <= 'Z'; d++) {
         const char root[4] = {d, ':', '\\', 0};
@@ -2197,7 +2249,6 @@ std::vector<BrowseEntry> browsePlaces() {
         }
     }
 #endif
-    add("Twin Snakes Recomp's folder", mods::userDir().c_str());
     return out;
 }
 
@@ -2266,6 +2317,9 @@ void browseBegin(BrowseMode mode, int section, std::string start) {
     s_browseSection = section;
     s_browseReturnRow = s_rowSel[section];
     s_browsePlaces = browsePlaces();
+#ifdef R2_IOS
+    if (start.empty()) start = mods::userDir();
+#endif
     if (start.empty() || !std::filesystem::is_directory(u8path(start), ec)) {
         const char* dl = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
         const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME);
@@ -2473,6 +2527,19 @@ void discDialogOpen(int slot) {
         s_dialogFile = uri;
     }).detach();
     return;
+#elif defined(R2_IOS)
+    // iOS: the app's document picker; the chosen file is copied into Documents by the bridge.
+    s_dialogOpen = true;
+    s_dialogDisc = slot;
+    logf("menu", "disc %d: iOS document picker", slot + 1);
+    std::thread([] {
+        const std::string path = rt::ios::pickDiscDocument();
+        std::lock_guard lk(s_dialogMutex);
+        s_dialogDone = true;
+        s_dialogFailed = false;
+        s_dialogFile = path;
+    }).detach();
+    return;
 #endif
     static const SDL_DialogFileFilter filters[] = {{"GameCube disc images (.iso, .gcm, .rvz, .wia, .gcz)", "iso;gcm;rvz;wia;gcz"},
                                                    {"All files", "*"}};
@@ -2611,19 +2678,27 @@ void pageDisc() {
         const std::string n = std::to_string(slot + 1);
         ImGui::PushID(slot);
         heading(slot ? "DISC 2" : "DISC 1");
+#if !defined(R2_IOS)
         std::string& edit = slot ? s_disc2Edit : s_discEdit;
         const std::string pathHelp = "Type or paste the full path of your disc " + n +
                                      " image (Ctrl+V), then Enter. Quotes around it are fine." +
                                      (slot ? " It can be in another folder than disc 1." : "");
         if (textRow("Path", edit, false, pathHelp.c_str())) discPick(edit, slot);
-#ifdef __ANDROID__
+#endif
+#if defined(R2_IOS)
+        const std::string dialogHelp = "Choose disc " + n + " in Files: any folder, iCloud or a USB drive. It is copied "
+                                     "into Twin Snakes Recomp's Documents folder and remembered.";
+        const char* dialogButton = "IMPORT";
+#elif defined(__ANDROID__)
         const std::string dialogHelp = "Pick disc " + n + " in Android's file picker: any folder, a memory card, a USB stick "
                                        "or a cloud drive. Twin Snakes Recomp remembers it.";
+        const char* dialogButton = "BROWSE";
 #else
         const std::string dialogHelp = "Pick disc " + n + " in your system's file dialog. On a Steam Deck in Game Mode "
                                        "use Find it below.";
+        const char* dialogButton = "BROWSE";
 #endif
-        if (buttonRow("Choose the file", s_dialogOpen && s_dialogDisc == slot ? "OPEN..." : "BROWSE", dialogHelp.c_str()))
+        if (buttonRow("Choose the file", s_dialogOpen && s_dialogDisc == slot ? "OPEN..." : dialogButton, dialogHelp.c_str()))
             discDialogOpen(slot);
         const std::string findHelp = "Look through your folders here, with the controller or the keyboard: Twin Snakes "
                                      "images are marked with their disc number.";
@@ -2752,7 +2827,9 @@ void modsPoll() {
 }
 
 void pageMods(settings::Settings& s) {
+#if !defined(R2_IOS)
     dolphinScanPoll();
+#endif
     modsPoll();
     if (s_browsing && s_browseMode == BrowseMode::Textures) {
         pageBrowse(s);
@@ -2867,7 +2944,11 @@ void pageMods(settings::Settings& s) {
     heading("CODES");
     const auto list = mods::codesSnapshot();
     if (list.empty())
+#if defined(R2_IOS)
+        ImGui::TextDisabled("None yet: add Gecko / Action Replay codes to codes.ini in the Documents folder.");
+#else
         ImGui::TextDisabled("None yet: import Dolphin's below, or add Gecko / Action Replay codes to codes.ini.");
+#endif
     for (size_t i = 0; i < list.size(); i++) {
         const mods::Code& c = list[i];
         ImGui::PushID(int(i));
@@ -2887,6 +2968,7 @@ void pageMods(settings::Settings& s) {
         ImGui::PopID();
     }
 
+#if !defined(R2_IOS)
     heading("IMPORT FROM DOLPHIN");
     if (!s_dolphinHave) {
         ImGui::TextDisabled("Looking for Dolphin...");
@@ -2959,12 +3041,13 @@ void pageMods(settings::Settings& s) {
             s_modsStatus = msg;
         }
     }
+#endif
     status();
 }
 
 // a touch screen to play on: a phone or tablet, a Windows touch screen (R2_TOUCH=1: any)
 bool touchScreen() {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(R2_IOS)
     return true;
 #else
     static const bool forced = envFlag("R2_TOUCH");
@@ -3082,6 +3165,7 @@ void pageControls() {
             s_changed = true;
         }
     }
+#if !defined(R2_IOS)
     if (settings::get().keyboardLayout != 2) {
         settings::Settings& st = settings::get();
         if (percentRow("Mouse look speed", st.mouseSpeed,
@@ -3098,6 +3182,7 @@ void pageControls() {
                       "and eases in, like a controller."))
             s_changed = true;
     }
+#endif
     heading("CONTROL STICK");
     {
         settings::Settings& st = settings::get();
@@ -3469,8 +3554,14 @@ bool drawMenu(settings::Settings& s, float t) {
     bg->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 6, 3, s_launcher ? 255 : 205));
     radarBackdrop(bg, disp, t);
 
-    const float w = std::min(disp.x * 0.86f, disp.y * 1.45f), h = disp.y * 0.86f;
-    const ImVec2 a((disp.x - w) * 0.5f, (disp.y - h) * 0.5f), b(a.x + w, a.y + h);
+    // Keep the panel off the notch, the home indicator and rounded corners. The game picture
+    // stays full-screen; only the menu is inset.
+    SDL_Rect safe{0, 0, int(disp.x), int(disp.y)};
+    if (SDL_Window* win = aurora_get_window(); !win || !SDL_GetWindowSafeArea(win, &safe) || safe.w <= 0 || safe.h <= 0)
+        safe = {0, 0, int(disp.x), int(disp.y)};
+    const float sx = float(safe.x), sy = float(safe.y), sw = float(safe.w), sh = float(safe.h);
+    const float w = std::min(sw * 0.86f, sh * 1.45f), h = sh * 0.86f;
+    const ImVec2 a(sx + (sw - w) * 0.5f, sy + (sh - h) * 0.5f), b(a.x + w, a.y + h);
     panel(bg, a, b, 34.f * s_ui, kPanelTop, kPanelBottom, alpha(kGold, 200), 1.5f * s_ui);
     brackets(bg, a, b, 46.f * s_ui, kAmber, 2.f * s_ui);
     for (float y = a.y + 2.f; y < b.y; y += 4.f * s_ui)
@@ -3576,6 +3667,37 @@ bool drawMenu(settings::Settings& s, float t) {
         if (s_display) applyDisplaySettings();
     }
     ImGui::End();
+    // Touch-only: a finger cannot press F1/Esc/Back. Keep a resume button at the safe top
+    // centre, above the panel, so the port menu is always dismissible.
+    if (!s_launcher && touchScreen()) {
+        const float bw = 160.f * s_ui, bh = 42.f * s_ui;
+        const ImVec2 p(sx + (sw - bw) * 0.5f, sy + 8.f * s_ui);
+        ImGui::SetNextWindowPos(p, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(bw, bh), ImGuiCond_Always);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
+        constexpr ImGuiWindowFlags resumeFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                                                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground |
+                                                 ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoFocusOnAppearing |
+                                                 ImGuiWindowFlags_NoNav;
+        ImGui::Begin("##resume", nullptr, resumeFlags);
+        ImGui::InvisibleButton("##resume_button", ImVec2(bw, bh));
+        const bool hovered = ImGui::IsItemHovered();
+        const bool pressed = ImGui::IsItemClicked();
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImDrawList* fg = ImGui::GetForegroundDrawList();
+        fg->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), IM_COL32(10, 26, 17, 225), bh * 0.5f);
+        fg->AddRect(p, ImVec2(p.x + bw, p.y + bh), alpha(hovered ? kAmber : kGold, hovered ? 255 : 190), bh * 0.5f, 0,
+                    std::max(1.5f, s_ui * 2.f));
+        const float px = 17.f * s_ui;
+        const float tw = textWidth(s_font, px, "RESUME", 2.f * s_ui);
+        drawText(fg, s_font, px, ImVec2(p.x + (bw - tw) * 0.5f, p.y + (bh - px) * 0.5f), hovered ? kAmber : kText,
+                 "RESUME", 2.f * s_ui);
+        if (pressed) {
+            logf("menu", "touch: resume");
+            setOpen(false);
+        }
+    }
     if (s_help) {
         // one line, smaller where it is long; two lines (split at the space nearest the middle)
         // where it would get too small
@@ -4178,8 +4300,13 @@ void menuDraw() {
         char buf[32];
         snprintf(buf, sizeof buf, "%.0f FPS", s_fps);
         const float px = 20.f * ui;
-        const ImVec2 at(14.f * ui, 12.f * ui);
+        SDL_Rect safe{0, 0, int(io.DisplaySize.x), int(io.DisplaySize.y)};
+        if (SDL_Window* win = aurora_get_window(); !win || !SDL_GetWindowSafeArea(win, &safe) || safe.w <= 0 || safe.h <= 0)
+            safe = {0, 0, int(io.DisplaySize.x), int(io.DisplaySize.y)};
         const float tw = textWidth(s_font, px, buf, 2.f * ui);
+        const ImVec2 at(s.fpsRight ? float(safe.x) + float(safe.w) - 14.f * ui - float(s.fpsMargin) - tw - 10.f * ui
+                                   : float(safe.x) + 14.f * ui + float(s.fpsMargin),
+                        float(safe.y) + 12.f * ui + float(s.fpsMargin));
         panel(fg, ImVec2(at.x - 8.f * ui, at.y - 5.f * ui), ImVec2(at.x + tw + 10.f * ui, at.y + px + 5.f * ui), 6.f * ui,
               IM_COL32(5, 16, 10, 170), IM_COL32(2, 7, 4, 190), alpha(kGold, 140), 1.f);
         drawText(fg, s_font, px, at, kGold, buf, 2.f * ui);

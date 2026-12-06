@@ -300,6 +300,14 @@ std::string userDir() {
             return d;
         }
 #endif
+#ifdef R2_IOS
+        // iOS: Documents, visible in the Files app, where discs, saves, packs and logs belong.
+        if (const char* p = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) {
+            d = p;
+            if (!d.empty() && d.back() != '/') d += '/';
+            return d;
+        }
+#endif
         if (char* p = SDL_GetPrefPath(nullptr, "Twin Snakes Recomp")) {
             d = p;
             SDL_free(p);

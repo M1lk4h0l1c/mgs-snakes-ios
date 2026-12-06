@@ -63,6 +63,9 @@ struct Settings {
     // start: the launcher (the settings menu before the game boots, gfx/menu.cpp) or straight
     // into the game. On until the player turns it off; --launcher / R2_LAUNCHER=1 show it anyway.
     bool launcher = true;
+    // iOS close/reopen: 0 none, 1 next start goes into the game, 2 next start opens the launcher.
+    // Set before the process exits; consumed once by gfx::launcherWanted.
+    int iosNextLaunch = 0;
     // At start, ask GitHub whether a newer release is out (update.cpp); the menu offers it.
     bool checkUpdates = true;
     // Discord Rich Presence (discord.cpp): the player's Discord profile shows the area Snake is in
@@ -109,6 +112,15 @@ struct Settings {
     int crtGamma = 100;
     int fps = 60;  // 60, 90, 120 or 144: the emulated retrace rate
     bool showFps = false;
+    // Extra distance from the safe-area corner for the FPS overlay, in points. iOS starts with
+    // 40 so the inner screen's rounded corner does not cut it; the Display page can change it.
+#if defined(R2_IOS)
+    int fpsMargin = 40;
+    bool fpsRight = true;  // top-right, away from the touch controls' MENU button
+#else
+    int fpsMargin = 0;
+    bool fpsRight = false;
+#endif
     // Multisample anti-aliasing: 1 (off) or 4 samples (WebGPU allows no other count); Aurora sets
     // it up when it starts, so a change applies from the next start
     int msaa = 1;

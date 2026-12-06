@@ -1,7 +1,7 @@
 #pragma once
 // HTTP(S) requests for RetroAchievements and the updater (http.cpp): WinHTTP on Windows, the
-// system's libcurl (loaded when first needed) on Linux, Java's HttpURLConnection on Android.
-// Blocking: call from a worker thread.
+// system's libcurl (loaded when first needed) on Linux, Java's HttpURLConnection on Android,
+// NSURLSession on iOS. Blocking: call from a worker thread.
 #include <cstdio>
 #include <functional>
 #include <string>
